@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # shanvps - 轻量 Linux 服务器管理脚本（无遥测、无冗余依赖）
 
-sh_v="1.0.0"
+sh_v="1.0.1"
 
 # ======================== 颜色定义 ========================
 gl_hui='\e[37m'
@@ -16,6 +16,8 @@ gl_kjlan='\033[96m'
 # 国内机器可通过环境变量 GH_PROXY 指定 GitHub 反代前缀（如 "https://ghfast.top/"）
 gh_proxy="${GH_PROXY:-https://}"
 gh_https_url="https://"
+SCRIPT_URL="${gh_proxy}raw.githubusercontent.com/oxshan/scripts/master/shanvps.sh"
+SHORTCUT_BIN="/usr/local/bin/k"
 
 # ======================== 基础公共函数 ========================
 APT_UPDATED=0
@@ -1543,6 +1545,59 @@ sshkey_panel() {
 	done
 }
 
+# ======================== 快捷键与脚本更新 ========================
+install_shortcut() {
+	[ "$EUID" -eq 0 ] || return 0
+	[ -x "$SHORTCUT_BIN" ] && return 0
+
+	mkdir -p /usr/local/bin
+	local tmp_script
+	tmp_script=$(mktemp /tmp/shanvps-install.XXXXXX) || return 1
+
+	if [ -f "$0" ] && [[ "$0" != /dev/fd/* ]] && [[ "$0" != /proc/self/fd/* ]]; then
+		cp -f "$0" "$tmp_script" || { rm -f "$tmp_script"; return 1; }
+	else
+		curl -fsSL --connect-timeout 10 --max-time 30 "$SCRIPT_URL" -o "$tmp_script" 2>/dev/null || {
+			rm -f "$tmp_script"
+			return 1
+		}
+	fi
+
+	if bash -n "$tmp_script" 2>/dev/null; then
+		chmod +x "$tmp_script"
+		mv -f "$tmp_script" "$SHORTCUT_BIN"
+		[ -e /usr/bin/k ] || ln -sf "$SHORTCUT_BIN" /usr/bin/k 2>/dev/null || true
+	else
+		rm -f "$tmp_script"
+		return 1
+	fi
+}
+
+self_update() {
+	root_use || return 1
+	echo -e "${gl_kjlan}正在检查并更新 shanvps.sh...${gl_bai}"
+	local tmp_script new_v
+	tmp_script=$(mktemp /tmp/shanvps-update.XXXXXX) || return 1
+	if ! curl -fsSL --connect-timeout 10 --max-time 30 "$SCRIPT_URL" -o "$tmp_script"; then
+		echo -e "${gl_hong}错误: 下载最新脚本失败，国内机器可设置 GH_PROXY 后重试${gl_bai}"
+		rm -f "$tmp_script"
+		return 1
+	fi
+	if ! bash -n "$tmp_script" 2>/dev/null; then
+		echo -e "${gl_hong}错误: 下载的脚本语法校验未通过，已取消更新${gl_bai}"
+		rm -f "$tmp_script"
+		return 1
+	fi
+	new_v=$(grep -m1 '^sh_v=' "$tmp_script" | cut -d'"' -f2)
+	mkdir -p /usr/local/bin
+	chmod +x "$tmp_script"
+	mv -f "$tmp_script" "$SHORTCUT_BIN"
+	[ -e /usr/bin/k ] || ln -sf "$SHORTCUT_BIN" /usr/bin/k 2>/dev/null || true
+	echo -e "${gl_lv}更新完成！当前版本: v${new_v:-latest}（快捷命令: k）${gl_bai}"
+	sleep 1
+	exec "$SHORTCUT_BIN"
+}
+
 # ======================== 主菜单 ========================
 main_menu() {
 	while true; do
@@ -1551,45 +1606,51 @@ main_menu() {
 		echo "╔═╗╦ ╦╔═╗╔╗╔╦  ╦╔═╗╔═╗"
 		echo "╚═╗╠═╣╠═╣║║║╚╗╔╝╠═╝╚═╗"
 		echo "╚═╝╩ ╩╩ ╩╝╚╝ ╚╝ ╩  ╚═╝"
-		echo -e "shanvps 轻量管理脚本 v${sh_v}${gl_bai}"
+		echo -e "shanvps 轻量管理脚本 v${sh_v}"
+		echo -e "命令行输入 ${gl_huang}k${gl_kjlan} 可快速启动脚本${gl_bai}"
 		echo -e "${gl_kjlan}------------------------${gl_bai}"
-		echo -e "${gl_kjlan}1. ${gl_bai}查看系统信息"
-		echo -e "${gl_kjlan}2. ${gl_bai}更新系统"
-		echo -e "${gl_kjlan}3. ${gl_bai}一键重装系统"
-		echo -e "${gl_kjlan}4. ${gl_bai}一条龙系统调优"
-		echo -e "${gl_kjlan}5. ${gl_bai}修改主机名"
-		echo -e "${gl_kjlan}6. ${gl_bai}命令行美化"
-		echo -e "${gl_kjlan}7. ${gl_bai}用户密钥登录模式"
+		echo -e "${gl_kjlan}1.  ${gl_bai}查看系统信息"
+		echo -e "${gl_kjlan}2.  ${gl_bai}更新系统"
+		echo -e "${gl_kjlan}3.  ${gl_bai}一键重装系统"
+		echo -e "${gl_kjlan}4.  ${gl_bai}一条龙系统调优"
+		echo -e "${gl_kjlan}5.  ${gl_bai}修改主机名"
+		echo -e "${gl_kjlan}6.  ${gl_bai}命令行美化"
+		echo -e "${gl_kjlan}7.  ${gl_bai}用户密钥登录模式"
 		echo -e "${gl_kjlan}--------------------------------${gl_bai}"
-		echo -e "${gl_kjlan}0. ${gl_bai}退出脚本"
+		echo -e "${gl_kjlan}00. ${gl_bai}更新脚本"
+		echo -e "${gl_kjlan}0.  ${gl_bai}退出脚本"
 		echo -e "${gl_kjlan}--------------------------------${gl_bai}"
 		read -e -p "请输入你的选择: " choice
 
 		case "$choice" in
-			1) linux_info; break_end $? ;;
-			2) clear; linux_update; break_end $? ;;
-			3) dd_xitong || break_end $? ;;
-			4) one_click_tuning; break_end $? ;;
-			5) change_hostname || break_end $? ;;
-			6) shell_bianse ;;
-			7) sshkey_panel || break_end $? ;;
-			0) clear; exit 0 ;;
-			*) echo "无效的输入!"; sleep 1 ;;
+			1)  linux_info; break_end $? ;;
+			2)  clear; linux_update; break_end $? ;;
+			3)  dd_xitong || break_end $? ;;
+			4)  one_click_tuning; break_end $? ;;
+			5)  change_hostname || break_end $? ;;
+			6)  shell_bianse ;;
+			7)  sshkey_panel || break_end $? ;;
+			00) self_update || break_end $? ;;
+			0)  clear; exit 0 ;;
+			*)  echo "无效的输入!"; sleep 1 ;;
 		esac
 	done
 }
 
 # ======================== 入口（支持交互或子命令） ========================
+install_shortcut >/dev/null 2>&1 || true
+
 if [ "$#" -eq 0 ]; then
 	main_menu
 else
 	case "$1" in
-		info|1)     linux_info ;;
-		update|2)   linux_update ;;
-		dd|3)       dd_xitong ;;
-		tune|4)     one_click_tuning ;;
-		hostname|5) change_hostname ;;
-		beautify|6) shell_bianse ;;
+		info|1)        linux_info ;;
+		update|2)      linux_update ;;
+		dd|3)          dd_xitong ;;
+		tune|4)        one_click_tuning ;;
+		hostname|5)    change_hostname ;;
+		beautify|6)    shell_bianse ;;
+		self-update|00) self_update ;;
 		sshkey|7)
 			shift
 			case "${1:-}" in
@@ -1598,18 +1659,18 @@ else
 				http://*|https://*) fetch_remote_ssh_keys "$1" ;;
 				ssh-*)      import_sshkey "$1" ;;
 				*)
-					echo "用法: $0 sshkey [github <user> | <url> | \"<pubkey>\"]"
+					echo "用法: k sshkey [github <user> | <url> | \"<pubkey>\"]"
 					exit 1
 					;;
 			esac
 			;;
 		-h|--help|help)
-			echo "用法: $0 [info|update|dd|tune|hostname|beautify|sshkey]"
+			echo "用法: k [info|update|dd|tune|hostname|beautify|sshkey|self-update]"
 			echo "不带参数运行则进入交互式主菜单。"
 			;;
 		*)
 			echo "未知参数: $1"
-			echo "用法: $0 [info|update|dd|tune|hostname|beautify|sshkey]"
+			echo "用法: k [info|update|dd|tune|hostname|beautify|sshkey|self-update]"
 			exit 1
 			;;
 	esac

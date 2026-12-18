@@ -4,7 +4,7 @@
 
 ## 一键运行
 
-建议使用 `root` 用户运行：
+建议使用 `root` 用户运行，首次运行会自动安装快捷命令 `k`（`/usr/local/bin/k`），后续直接输入 `k` 即可启动：
 
 ```bash
 bash <(curl -sL https://raw.githubusercontent.com/oxshan/scripts/master/shanvps.sh)
@@ -64,16 +64,18 @@ curl -fsSL https://raw.githubusercontent.com/oxshan/scripts/master/shanvps.sh -o
 除交互式菜单外，也支持直接传参执行：
 
 ```bash
-./shanvps.sh info                              # 查看系统信息
-./shanvps.sh update                            # 更新系统
-./shanvps.sh dd                                # 一键重装系统
-./shanvps.sh tune                              # 一条龙系统调优
-./shanvps.sh hostname                          # 修改主机名
-./shanvps.sh beautify                          # 命令行美化
-./shanvps.sh sshkey                            # SSH 密钥交互菜单
-./shanvps.sh sshkey github <username>          # 从 GitHub 导入公钥
-./shanvps.sh sshkey <url>                      # 从 URL 导入公钥
-./shanvps.sh sshkey "<pubkey>"                 # 直接导入公钥
+k                                              # 打开交互式主菜单
+k info                                         # 查看系统信息
+k update                                       # 更新系统
+k dd                                           # 一键重装系统
+k tune                                         # 一条龙系统调优
+k hostname                                     # 修改主机名
+k beautify                                     # 命令行美化
+k sshkey                                       # SSH 密钥交互菜单
+k sshkey github <username>                     # 从 GitHub 导入公钥
+k sshkey <url>                                 # 从 URL 导入公钥
+k sshkey "<pubkey>"                            # 直接导入公钥
+k self-update                                  # 更新脚本到最新版本
 ```
 
 ## 外部依赖说明
