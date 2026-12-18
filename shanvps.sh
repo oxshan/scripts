@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # shanvps - 轻量 Linux 服务器管理脚本（无遥测、无冗余依赖）
 
-sh_v="1.1.1"
+sh_v="1.1.2"
 
 # ======================== 颜色定义 ========================
 gl_hui='\e[37m'
@@ -2121,7 +2121,7 @@ install_shortcut() {
 	if [ -f "$0" ] && [[ "$0" != /dev/fd/* ]] && [[ "$0" != /proc/self/fd/* ]]; then
 		cp -f "$0" "$tmp_script" || { rm -f "$tmp_script"; return 1; }
 	else
-		curl -fsSL --connect-timeout 10 --max-time 30 "$SCRIPT_URL" -o "$tmp_script" 2>/dev/null || {
+		curl -fsSL -H 'Cache-Control: no-cache' -H 'Pragma: no-cache' --connect-timeout 10 --max-time 30 "${SCRIPT_URL}?t=$(date +%s)" -o "$tmp_script" 2>/dev/null || {
 			rm -f "$tmp_script"
 			return 1
 		}
@@ -2130,7 +2130,7 @@ install_shortcut() {
 	if bash -n "$tmp_script" 2>/dev/null; then
 		chmod +x "$tmp_script"
 		mv -f "$tmp_script" "$SHORTCUT_BIN"
-		[ -e /usr/bin/k ] || ln -sf "$SHORTCUT_BIN" /usr/bin/k 2>/dev/null || true
+		ln -sf "$SHORTCUT_BIN" /usr/bin/k 2>/dev/null || true
 	else
 		rm -f "$tmp_script"
 		return 1
@@ -2140,9 +2140,10 @@ install_shortcut() {
 self_update() {
 	root_use || return 1
 	echo -e "${gl_kjlan}正在检查并更新 shanvps.sh...${gl_bai}"
-	local tmp_script new_v
+	local tmp_script new_v update_url
 	tmp_script=$(mktemp /tmp/shanvps-update.XXXXXX) || return 1
-	if ! curl -fsSL --connect-timeout 10 --max-time 30 "$SCRIPT_URL" -o "$tmp_script"; then
+	update_url="${SCRIPT_URL}?t=$(date +%s)"
+	if ! curl -fsSL -H 'Cache-Control: no-cache' -H 'Pragma: no-cache' --connect-timeout 10 --max-time 30 "$update_url" -o "$tmp_script"; then
 		echo -e "${gl_hong}错误: 下载最新脚本失败，国内机器可设置 GH_PROXY 后重试${gl_bai}"
 		rm -f "$tmp_script"
 		return 1
@@ -2156,7 +2157,8 @@ self_update() {
 	mkdir -p /usr/local/bin
 	chmod +x "$tmp_script"
 	mv -f "$tmp_script" "$SHORTCUT_BIN"
-	[ -e /usr/bin/k ] || ln -sf "$SHORTCUT_BIN" /usr/bin/k 2>/dev/null || true
+	ln -sf "$SHORTCUT_BIN" /usr/bin/k 2>/dev/null || true
+	hash -r 2>/dev/null || true
 	echo -e "${gl_lv}更新完成！当前版本: v${new_v:-latest}（快捷命令: k）${gl_bai}"
 	sleep 1
 	exec "$SHORTCUT_BIN"
@@ -2166,25 +2168,22 @@ self_update() {
 main_menu() {
 	while true; do
 		clear
-		echo -e "${gl_kjlan}"
-		echo "╔═╗╦ ╦╔═╗╔╗╔╦  ╦╔═╗╔═╗"
-		echo "╚═╗╠═╣╠═╣║║║╚╗╔╝╠═╝╚═╗"
-		echo "╚═╝╩ ╩╩ ╩╝╚╝ ╚╝ ╩  ╚═╝"
-		echo -e "shanvps 轻量管理脚本 v${sh_v}"
-		echo -e "命令行输入 ${gl_huang}k${gl_kjlan} 可快速启动脚本${gl_bai}"
-		echo -e "${gl_kjlan}------------------------${gl_bai}"
-		echo -e "${gl_kjlan}1.  ${gl_bai}查看系统信息"
-		echo -e "${gl_kjlan}2.  ${gl_bai}更新系统"
-		echo -e "${gl_kjlan}3.  ${gl_bai}一键重装系统"
-		echo -e "${gl_kjlan}4.  ${gl_bai}一条龙系统调优"
-		echo -e "${gl_kjlan}5.  ${gl_bai}修改主机名"
-		echo -e "${gl_kjlan}6.  ${gl_bai}命令行美化"
-		echo -e "${gl_kjlan}7.  ${gl_bai}用户密钥登录模式"
-		echo -e "${gl_kjlan}8.  ${gl_bai}代理部署"
-		echo -e "${gl_kjlan}--------------------------------${gl_bai}"
+		echo -e "${gl_kjlan}╭───────────────────────────────────╮${gl_bai}"
+		echo -e "${gl_kjlan}│${gl_bai}  ${gl_huang}◆${gl_bai} ${gl_kjlan}SHANVPS${gl_bai}  ·  ${gl_lv}v${sh_v}${gl_bai}             ${gl_kjlan}│${gl_bai}"
+		echo -e "${gl_kjlan}│${gl_bai}  轻量 Linux 管理脚本   快捷键: ${gl_huang}k${gl_bai}  ${gl_kjlan}│${gl_bai}"
+		echo -e "${gl_kjlan}╰───────────────────────────────────╯${gl_bai}"
+		echo -e "${gl_kjlan} 1. ${gl_bai}查看系统信息"
+		echo -e "${gl_kjlan} 2. ${gl_bai}更新系统"
+		echo -e "${gl_kjlan} 3. ${gl_bai}一键重装系统"
+		echo -e "${gl_kjlan} 4. ${gl_bai}一条龙系统调优"
+		echo -e "${gl_kjlan} 5. ${gl_bai}修改主机名"
+		echo -e "${gl_kjlan} 6. ${gl_bai}命令行美化"
+		echo -e "${gl_kjlan} 7. ${gl_bai}用户密钥登录模式"
+		echo -e "${gl_kjlan} 8. ${gl_bai}代理部署"
+		echo -e "${gl_kjlan}─────────────────────────────────────${gl_bai}"
 		echo -e "${gl_kjlan}00. ${gl_bai}更新脚本"
-		echo -e "${gl_kjlan}0.  ${gl_bai}退出脚本"
-		echo -e "${gl_kjlan}--------------------------------${gl_bai}"
+		echo -e "${gl_kjlan} 0. ${gl_bai}退出脚本"
+		echo -e "${gl_kjlan}─────────────────────────────────────${gl_bai}"
 		read -e -p "请输入你的选择: " choice
 
 		case "$choice" in
