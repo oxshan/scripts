@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # shanvps - 轻量 Linux 服务器管理脚本（无遥测、无冗余依赖）
 
-sh_v="1.0.1"
+sh_v="1.1.0"
 
 # ======================== 颜色定义 ========================
 gl_hui='\e[37m'
@@ -1545,6 +1545,499 @@ sshkey_panel() {
 	done
 }
 
+# ======================== 8. 节点代理部署（VLESS-Reality + Hysteria2） ========================
+PROXY_DIR="/etc/shanvps/proxy"
+
+proxy_arch() {
+	case "$(uname -m)" in
+		x86_64|amd64)  echo "amd64" ;;
+		aarch64|arm64) echo "arm64" ;;
+		*)             echo "" ;;
+	esac
+}
+
+proxy_install_xray() {
+	local arch asset url tmp_dir
+	arch=$(proxy_arch)
+	[ -n "$arch" ] || { echo -e "${gl_hong}不支持的 CPU 架构: $(uname -m)${gl_bai}"; return 1; }
+	[ "$arch" = "amd64" ] && asset="Xray-linux-64.zip" || asset="Xray-linux-arm64-v8a.zip"
+	url="${gh_proxy}github.com/XTLS/Xray-core/releases/latest/download/${asset}"
+
+	install curl unzip || return 1
+	mkdir -p "$PROXY_DIR"
+	tmp_dir=$(mktemp -d /tmp/shanvps-xray.XXXXXX) || return 1
+	echo -e "${gl_kjlan}正在下载官方 Xray-core (${asset})...${gl_bai}"
+	if ! curl -fsSL --connect-timeout 15 --max-time 120 "$url" -o "${tmp_dir}/${asset}"; then
+		echo -e "${gl_hong}错误: Xray-core 下载失败，国内机器可设置 GH_PROXY 后重试${gl_bai}"
+		rm -rf -- "$tmp_dir"
+		return 1
+	fi
+	if ! unzip -qo "${tmp_dir}/${asset}" xray -d "$tmp_dir" || [ ! -f "${tmp_dir}/xray" ]; then
+		echo -e "${gl_hong}错误: Xray-core 解压失败${gl_bai}"
+		rm -rf -- "$tmp_dir"
+		return 1
+	fi
+	chmod +x "${tmp_dir}/xray"
+	mv -f "${tmp_dir}/xray" "${PROXY_DIR}/xray"
+	rm -rf -- "$tmp_dir"
+	local ver
+	ver=$("${PROXY_DIR}/xray" version 2>/dev/null | awk '/^Xray/{print $2}')
+	echo -e "${gl_lv}已安装 Xray-core: v${ver:-unknown}${gl_bai}"
+}
+
+proxy_install_singbox() {
+	local arch sb_ver asset url tmp_dir
+	arch=$(proxy_arch)
+	[ -n "$arch" ] || { echo -e "${gl_hong}不支持的 CPU 架构: $(uname -m)${gl_bai}"; return 1; }
+
+	install curl tar || return 1
+	mkdir -p "$PROXY_DIR"
+
+	sb_ver=$(curl -fsSI --connect-timeout 10 --max-time 20 "https://github.com/SagerNet/sing-box/releases/latest" 2>/dev/null | awk -F'/tag/v' '/^[Ll]ocation:/{gsub(/\r/,"",$2); print $2; exit}')
+	if [ -z "$sb_ver" ]; then
+		sb_ver=$(curl -fsSL --connect-timeout 10 --max-time 20 "https://api.github.com/repos/SagerNet/sing-box/releases/latest" 2>/dev/null | awk -F'"' '/"tag_name"/{sub(/^v/,"",$4); print $4; exit}')
+	fi
+	if [ -z "$sb_ver" ]; then
+		echo -e "${gl_hong}错误: 获取 sing-box 最新版本失败${gl_bai}"
+		return 1
+	fi
+
+	asset="sing-box-${sb_ver}-linux-${arch}.tar.gz"
+	url="${gh_proxy}github.com/SagerNet/sing-box/releases/download/v${sb_ver}/${asset}"
+	tmp_dir=$(mktemp -d /tmp/shanvps-sb.XXXXXX) || return 1
+	echo -e "${gl_kjlan}正在下载官方 sing-box (${asset})...${gl_bai}"
+	if ! curl -fsSL --connect-timeout 15 --max-time 120 "$url" -o "${tmp_dir}/${asset}"; then
+		echo -e "${gl_hong}错误: sing-box 下载失败，国内机器可设置 GH_PROXY 后重试${gl_bai}"
+		rm -rf -- "$tmp_dir"
+		return 1
+	fi
+	if ! tar -xzf "${tmp_dir}/${asset}" -C "$tmp_dir"; then
+		echo -e "${gl_hong}错误: sing-box 解压失败${gl_bai}"
+		rm -rf -- "$tmp_dir"
+		return 1
+	fi
+	local sb_bin
+	sb_bin=$(find "$tmp_dir" -type f -name 'sing-box' | head -n 1)
+	if [ -z "$sb_bin" ]; then
+		echo -e "${gl_hong}错误: 未找到 sing-box 可执行文件${gl_bai}"
+		rm -rf -- "$tmp_dir"
+		return 1
+	fi
+	chmod +x "$sb_bin"
+	mv -f "$sb_bin" "${PROXY_DIR}/sing-box"
+	rm -rf -- "$tmp_dir"
+	local ver
+	ver=$("${PROXY_DIR}/sing-box" version 2>/dev/null | awk '/version/{print $NF; exit}')
+	echo -e "${gl_lv}已安装 sing-box: v${ver:-$sb_ver}${gl_bai}"
+}
+
+proxy_setup_services() {
+	if command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
+		cat > /etc/systemd/system/shanvps-xray.service <<EOF
+[Unit]
+Description=shanvps Xray-core Service (VLESS-Reality)
+After=network.target nss-lookup.target
+
+[Service]
+Type=simple
+ExecStart=${PROXY_DIR}/xray run -c ${PROXY_DIR}/xr.json
+Restart=on-failure
+RestartSec=3
+LimitNOFILE=1048576
+
+[Install]
+WantedBy=multi-user.target
+EOF
+		cat > /etc/systemd/system/shanvps-singbox.service <<EOF
+[Unit]
+Description=shanvps sing-box Service (Hysteria2)
+After=network.target nss-lookup.target
+
+[Service]
+Type=simple
+ExecStart=${PROXY_DIR}/sing-box run -c ${PROXY_DIR}/sb.json
+Restart=on-failure
+RestartSec=3
+LimitNOFILE=1048576
+
+[Install]
+WantedBy=multi-user.target
+EOF
+		systemctl daemon-reload
+		systemctl enable --now shanvps-xray.service || return 1
+		systemctl enable --now shanvps-singbox.service || return 1
+	elif command -v rc-service >/dev/null 2>&1 && command -v rc-update >/dev/null 2>&1; then
+		cat > /etc/init.d/shanvps-xray <<EOF
+#!/sbin/openrc-run
+name="shanvps-xray"
+command="${PROXY_DIR}/xray"
+command_args="run -c ${PROXY_DIR}/xr.json"
+command_background=true
+pidfile="/run/shanvps-xray.pid"
+depend() { need net; }
+EOF
+		cat > /etc/init.d/shanvps-singbox <<EOF
+#!/sbin/openrc-run
+name="shanvps-singbox"
+command="${PROXY_DIR}/sing-box"
+command_args="run -c ${PROXY_DIR}/sb.json"
+command_background=true
+pidfile="/run/shanvps-singbox.pid"
+depend() { need net; }
+EOF
+		chmod +x /etc/init.d/shanvps-xray /etc/init.d/shanvps-singbox
+		rc-update add shanvps-xray default >/dev/null 2>&1 || true
+		rc-update add shanvps-singbox default >/dev/null 2>&1 || true
+		rc-service shanvps-xray restart || return 1
+		rc-service shanvps-singbox restart || return 1
+	else
+		pkill -f "${PROXY_DIR}/xray run" >/dev/null 2>&1 || true
+		pkill -f "${PROXY_DIR}/sing-box run" >/dev/null 2>&1 || true
+		nohup "${PROXY_DIR}/xray" run -c "${PROXY_DIR}/xr.json" >/dev/null 2>&1 &
+		nohup "${PROXY_DIR}/sing-box" run -c "${PROXY_DIR}/sb.json" >/dev/null 2>&1 &
+	fi
+}
+
+proxy_restart() {
+	root_use || return 1
+	if [ ! -f "${PROXY_DIR}/xr.json" ] || [ ! -f "${PROXY_DIR}/sb.json" ]; then
+		echo -e "${gl_hong}尚未部署节点，请先执行一键部署。${gl_bai}"
+		return 1
+	fi
+	if command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
+		systemctl restart shanvps-xray.service shanvps-singbox.service || return 1
+	elif command -v rc-service >/dev/null 2>&1; then
+		rc-service shanvps-xray restart && rc-service shanvps-singbox restart || return 1
+	else
+		proxy_setup_services || return 1
+	fi
+	echo -e "${gl_lv}节点服务已重启完成。${gl_bai}"
+}
+
+proxy_service_running() {
+	local svc="$1" proc="$2"
+	if command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
+		systemctl is-active --quiet "$svc" 2>/dev/null
+	else
+		pgrep -f "$proc" >/dev/null 2>&1
+	fi
+}
+
+proxy_show_nodes() {
+	if [ ! -f "${PROXY_DIR}/uuid" ] || [ ! -f "${PROXY_DIR}/port_vl" ] || [ ! -f "${PROXY_DIR}/port_hy2" ]; then
+		echo -e "${gl_hong}尚未部署节点，请先执行一键部署。${gl_bai}"
+		return 1
+	fi
+
+	local uuid port_vl port_hy2 sni_vl public_key short_id enkey host_tag server_ip v4 v6
+	uuid=$(cat "${PROXY_DIR}/uuid")
+	port_vl=$(cat "${PROXY_DIR}/port_vl")
+	port_hy2=$(cat "${PROXY_DIR}/port_hy2")
+	sni_vl=$(cat "${PROXY_DIR}/sni_vl")
+	public_key=$(cat "${PROXY_DIR}/public_key")
+	short_id=$(cat "${PROXY_DIR}/short_id")
+	enkey=$(cat "${PROXY_DIR}/enkey" 2>/dev/null || echo "none")
+	[ -z "$enkey" ] && enkey="none"
+	host_tag=$(uname -n)
+
+	v4=$(curl -s4 --max-time 3 https://ipinfo.io/ip 2>/dev/null | tr -d '\r\n')
+	v6=$(curl -s6 --max-time 3 https://v6.ipinfo.io/ip 2>/dev/null | tr -d '\r\n')
+	if [ -n "$v4" ]; then
+		server_ip="$v4"
+	elif [ -n "$v6" ]; then
+		server_ip="[${v6}]"
+	else
+		server_ip=$(hostname -I 2>/dev/null | awk '{print $1}')
+	fi
+
+	local vl_link hy2_link
+	vl_link="vless://${uuid}@${server_ip}:${port_vl}?encryption=${enkey}&flow=xtls-rprx-vision&security=reality&sni=${sni_vl}&fp=chrome&pbk=${public_key}&sid=${short_id}&type=tcp&headerType=none#vl-reality-${host_tag}"
+	hy2_link="hysteria2://${uuid}@${server_ip}:${port_hy2}?security=tls&alpn=h3&insecure=1&allowInsecure=1&sni=www.bing.com#hy2-${host_tag}"
+
+	{
+		echo "$vl_link"
+		echo "$hy2_link"
+	} > "${PROXY_DIR}/nodes.txt"
+
+	echo "================================================"
+	echo -e "${gl_kjlan}【VLESS-TCP-Reality-Vision】${gl_bai} 端口: ${gl_huang}${port_vl}${gl_bai} | SNI: ${gl_huang}${sni_vl}${gl_bai}"
+	echo "$vl_link"
+	echo
+	echo -e "${gl_kjlan}【Hysteria2】${gl_bai} 端口: ${gl_huang}${port_hy2}${gl_bai} | SNI: ${gl_huang}www.bing.com${gl_bai}"
+	echo "$hy2_link"
+	echo "================================================"
+	echo -e "${gl_kjlan}Base64 聚合订阅内容：${gl_bai}"
+	base64 -w0 "${PROXY_DIR}/nodes.txt" 2>/dev/null || base64 "${PROXY_DIR}/nodes.txt" | tr -d '\n'
+	echo
+	echo "================================================"
+	if [ -n "$v4" ] && [ -n "$v6" ]; then
+		echo -e "${gl_hui}检测到双栈服务器（IPv4: ${v4} | IPv6: ${v6}），当前节点默认使用 IPv4。${gl_bai}"
+	fi
+}
+
+proxy_install() {
+	root_use || return 1
+	local in_vlpt="${vlpt:-}" in_hypt="${hypt:-}" in_sni="${reym:-}"
+	local port_vl port_hy2 sni_vl uuid key_pair private_key public_key short_id vlkey dekey enkey
+
+	if [ "${1:-}" != "--noninteractive" ]; then
+		echo "部署 VLESS-Reality-Vision + Hysteria2 节点"
+		echo "------------------------------------------------"
+		read -e -p "VLESS-Reality 端口（回车随机 10000-65535）: " in_vlpt
+		read -e -p "Hysteria2 端口（回车随机 10000-65535）: " in_hypt
+		read -e -p "Reality 伪装域名 SNI（回车默认 apple.com）: " in_sni
+	fi
+
+	if [ -n "$in_vlpt" ]; then
+		[[ "$in_vlpt" =~ ^[0-9]{1,5}$ ]] && [ "$in_vlpt" -ge 1 ] && [ "$in_vlpt" -le 65535 ] || {
+			echo -e "${gl_hong}错误: VLESS 端口无效${gl_bai}"; return 1
+		}
+		port_vl=$((10#$in_vlpt))
+	else
+		port_vl=$(shuf -i 10000-65535 -n 1)
+	fi
+
+	if [ -n "$in_hypt" ]; then
+		[[ "$in_hypt" =~ ^[0-9]{1,5}$ ]] && [ "$in_hypt" -ge 1 ] && [ "$in_hypt" -le 65535 ] || {
+			echo -e "${gl_hong}错误: Hysteria2 端口无效${gl_bai}"; return 1
+		}
+		port_hy2=$((10#$in_hypt))
+	else
+		port_hy2=$(shuf -i 10000-65535 -n 1)
+		while [ "$port_hy2" = "$port_vl" ]; do
+			port_hy2=$(shuf -i 10000-65535 -n 1)
+		done
+	fi
+
+	sni_vl="${in_sni:-apple.com}"
+
+	install openssl || return 1
+	mkdir -p "$PROXY_DIR"
+
+	[ -x "${PROXY_DIR}/xray" ] || proxy_install_xray || return 1
+	[ -x "${PROXY_DIR}/sing-box" ] || proxy_install_singbox || return 1
+
+	# 生成 UUID（复用已有或新建）
+	if [ -s "${PROXY_DIR}/uuid" ]; then
+		uuid=$(cat "${PROXY_DIR}/uuid")
+	else
+		uuid=$("${PROXY_DIR}/xray" uuid)
+		echo "$uuid" > "${PROXY_DIR}/uuid"
+	fi
+
+	# 生成 Reality 密钥对与 short_id
+	key_pair=$("${PROXY_DIR}/xray" x25519)
+	private_key=$(echo "$key_pair" | awk -F':' '/PrivateKey|Private key/ {print $2; exit}' | xargs)
+	public_key=$(echo "$key_pair" | awk -F':' '/Password|Public key/ {print $2; exit}' | xargs)
+	short_id=$(head -c 4 /dev/urandom | od -An -tx1 | tr -d ' \n')
+	if [ -z "$private_key" ] || [ -z "$public_key" ]; then
+		echo -e "${gl_hong}错误: 生成 Reality x25519 密钥失败${gl_bai}"
+		return 1
+	fi
+
+	# 生成 VLESS Encryption 密钥（若当前 Xray 支持 vlessenc）
+	dekey="none"
+	enkey="none"
+	if vlkey=$("${PROXY_DIR}/xray" vlessenc 2>/dev/null); then
+		local tmp_de tmp_en
+		tmp_de=$(echo "$vlkey" | grep '"decryption":' | sed -n '2p' | cut -d' ' -f2- | tr -d '", ')
+		tmp_en=$(echo "$vlkey" | grep '"encryption":' | sed -n '2p' | cut -d' ' -f2- | tr -d '", ')
+		if [ -n "$tmp_de" ] && [ -n "$tmp_en" ]; then
+			dekey="$tmp_de"
+			enkey="$tmp_en"
+		fi
+	fi
+
+	# 生成 Hysteria2 自签 ECDSA 证书
+	if [ ! -s "${PROXY_DIR}/cert.crt" ] || [ ! -s "${PROXY_DIR}/private.key" ]; then
+		openssl ecparam -genkey -name prime256v1 -out "${PROXY_DIR}/private.key" >/dev/null 2>&1 || return 1
+		openssl req -new -x509 -days 36500 -key "${PROXY_DIR}/private.key" -out "${PROXY_DIR}/cert.crt" -subj "/CN=www.bing.com" >/dev/null 2>&1 || return 1
+	fi
+
+	echo "$port_vl" > "${PROXY_DIR}/port_vl"
+	echo "$port_hy2" > "${PROXY_DIR}/port_hy2"
+	echo "$sni_vl" > "${PROXY_DIR}/sni_vl"
+	echo "$private_key" > "${PROXY_DIR}/private_key"
+	echo "$public_key" > "${PROXY_DIR}/public_key"
+	echo "$short_id" > "${PROXY_DIR}/short_id"
+	echo "$dekey" > "${PROXY_DIR}/dekey"
+	echo "$enkey" > "${PROXY_DIR}/enkey"
+
+	# 写入 Xray 配置（VLESS-TCP-Reality-Vision）
+	cat > "${PROXY_DIR}/xr.json" <<EOF
+{
+  "log": {
+    "loglevel": "warning"
+  },
+  "inbounds": [
+    {
+      "tag": "reality-vision",
+      "listen": "::",
+      "port": ${port_vl},
+      "protocol": "vless",
+      "settings": {
+        "clients": [
+          {
+            "id": "${uuid}",
+            "flow": "xtls-rprx-vision"
+          }
+        ],
+        "decryption": "${dekey}"
+      },
+      "streamSettings": {
+        "network": "tcp",
+        "security": "reality",
+        "realitySettings": {
+          "fingerprint": "chrome",
+          "dest": "${sni_vl}:443",
+          "serverNames": [
+            "${sni_vl}"
+          ],
+          "privateKey": "${private_key}",
+          "shortIds": [
+            "${short_id}"
+          ]
+        }
+      },
+      "sniffing": {
+        "enabled": true,
+        "destOverride": ["http", "tls", "quic"],
+        "metadataOnly": false
+      }
+    }
+  ],
+  "outbounds": [
+    {
+      "protocol": "freedom",
+      "tag": "direct"
+    }
+  ]
+}
+EOF
+
+	# 写入 sing-box 配置（Hysteria2）
+	cat > "${PROXY_DIR}/sb.json" <<EOF
+{
+  "log": {
+    "level": "warn"
+  },
+  "inbounds": [
+    {
+      "type": "hysteria2",
+      "tag": "hy2-in",
+      "listen": "::",
+      "listen_port": ${port_hy2},
+      "users": [
+        {
+          "password": "${uuid}"
+        }
+      ],
+      "tls": {
+        "enabled": true,
+        "alpn": [
+          "h3"
+        ],
+        "certificate_path": "${PROXY_DIR}/cert.crt",
+        "key_path": "${PROXY_DIR}/private.key"
+      }
+    }
+  ],
+  "outbounds": [
+    {
+      "type": "direct",
+      "tag": "direct"
+    }
+  ],
+  "route": {
+    "final": "direct"
+  }
+}
+EOF
+
+	# 校验配置语法
+	"${PROXY_DIR}/xray" run -test -c "${PROXY_DIR}/xr.json" >/dev/null 2>&1 || {
+		echo -e "${gl_hong}错误: Xray 配置文件校验失败${gl_bai}"
+		"${PROXY_DIR}/xray" run -test -c "${PROXY_DIR}/xr.json"
+		return 1
+	}
+	"${PROXY_DIR}/sing-box" check -c "${PROXY_DIR}/sb.json" >/dev/null 2>&1 || {
+		echo -e "${gl_hong}错误: sing-box 配置文件校验失败${gl_bai}"
+		"${PROXY_DIR}/sing-box" check -c "${PROXY_DIR}/sb.json"
+		return 1
+	}
+
+	# 放行防火墙端口（如已安装 iptables）
+	if command -v iptables >/dev/null 2>&1; then
+		open_port "$port_vl" >/dev/null 2>&1 || true
+		open_port "$port_hy2" >/dev/null 2>&1 || true
+	fi
+
+	proxy_setup_services || return 1
+	sleep 1
+	echo -e "${gl_lv}部署完成！${gl_bai}"
+	proxy_show_nodes
+}
+
+proxy_update_cores() {
+	root_use || return 1
+	proxy_install_xray || return 1
+	proxy_install_singbox || return 1
+	if [ -f "${PROXY_DIR}/xr.json" ] && [ -f "${PROXY_DIR}/sb.json" ]; then
+		proxy_restart || return 1
+	fi
+}
+
+proxy_uninstall() {
+	root_use || return 1
+	if command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
+		systemctl disable --now shanvps-xray.service shanvps-singbox.service >/dev/null 2>&1 || true
+		rm -f /etc/systemd/system/shanvps-xray.service /etc/systemd/system/shanvps-singbox.service
+		systemctl daemon-reload >/dev/null 2>&1 || true
+	elif command -v rc-service >/dev/null 2>&1; then
+		rc-service shanvps-xray stop >/dev/null 2>&1 || true
+		rc-service shanvps-singbox stop >/dev/null 2>&1 || true
+		rc-update del shanvps-xray default >/dev/null 2>&1 || true
+		rc-update del shanvps-singbox default >/dev/null 2>&1 || true
+		rm -f /etc/init.d/shanvps-xray /etc/init.d/shanvps-singbox
+	else
+		pkill -f "${PROXY_DIR}/xray run" >/dev/null 2>&1 || true
+		pkill -f "${PROXY_DIR}/sing-box run" >/dev/null 2>&1 || true
+	fi
+	rm -rf -- "$PROXY_DIR"
+	echo -e "${gl_lv}已彻底卸载 VLESS-Reality 与 Hysteria2 节点及相关文件。${gl_bai}"
+}
+
+proxy_panel() {
+	root_use || return 1
+	while true; do
+		clear
+		local xr_st="${gl_hui}未运行${gl_bai}" sb_st="${gl_hui}未运行${gl_bai}"
+		proxy_service_running shanvps-xray.service "${PROXY_DIR}/xray run" && xr_st="${gl_lv}运行中${gl_bai}"
+		proxy_service_running shanvps-singbox.service "${PROXY_DIR}/sing-box run" && sb_st="${gl_lv}运行中${gl_bai}"
+
+		echo -e "节点代理管理（VLESS-Reality + Hysteria2）"
+		echo -e "状态: Xray [${xr_st}]  |  sing-box [${sb_st}]"
+		echo "------------------------------------------------"
+		echo "1. 一键部署 / 重置节点（VLESS-Reality + Hysteria2）"
+		echo "2. 查看节点链接与 Base64 订阅"
+		echo "3. 重启节点服务"
+		echo "4. 更新 Xray & sing-box 官方内核"
+		echo "5. 卸载并清理全部节点配置"
+		echo "------------------------"
+		echo "0. 返回主菜单"
+		echo "------------------------"
+		read -e -p "请输入你的选择: " p_choice
+		case "$p_choice" in
+			1) proxy_install; break_end $? ;;
+			2) proxy_show_nodes; break_end $? ;;
+			3) proxy_restart; break_end $? ;;
+			4) proxy_update_cores; break_end $? ;;
+			5) proxy_uninstall; break_end $? ;;
+			*) break ;;
+		esac
+	done
+}
+
 # ======================== 快捷键与脚本更新 ========================
 install_shortcut() {
 	[ "$EUID" -eq 0 ] || return 0
@@ -1616,6 +2109,7 @@ main_menu() {
 		echo -e "${gl_kjlan}5.  ${gl_bai}修改主机名"
 		echo -e "${gl_kjlan}6.  ${gl_bai}命令行美化"
 		echo -e "${gl_kjlan}7.  ${gl_bai}用户密钥登录模式"
+		echo -e "${gl_kjlan}8.  ${gl_bai}节点代理部署（VLESS-Reality + Hysteria2）"
 		echo -e "${gl_kjlan}--------------------------------${gl_bai}"
 		echo -e "${gl_kjlan}00. ${gl_bai}更新脚本"
 		echo -e "${gl_kjlan}0.  ${gl_bai}退出脚本"
@@ -1630,6 +2124,7 @@ main_menu() {
 			5)  change_hostname || break_end $? ;;
 			6)  shell_bianse ;;
 			7)  sshkey_panel || break_end $? ;;
+			8)  proxy_panel || break_end $? ;;
 			00) self_update || break_end $? ;;
 			0)  clear; exit 0 ;;
 			*)  echo "无效的输入!"; sleep 1 ;;
@@ -1650,6 +2145,22 @@ else
 		tune|4)        one_click_tuning ;;
 		hostname|5)    change_hostname ;;
 		beautify|6)    shell_bianse ;;
+		proxy|8)
+			shift
+			case "${1:-}" in
+				"")        proxy_panel ;;
+				install)   proxy_install --noninteractive ;;
+				list)      proxy_show_nodes ;;
+				restart)   proxy_restart ;;
+				update)    proxy_update_cores ;;
+				del)       proxy_uninstall ;;
+				*)
+					echo "用法: k proxy [install|list|restart|update|del]"
+					echo "支持环境变量: vlpt=<端口> hypt=<端口> reym=<SNI域名> k proxy install"
+					exit 1
+					;;
+			esac
+			;;
 		self-update|00) self_update ;;
 		sshkey|7)
 			shift
@@ -1665,12 +2176,12 @@ else
 			esac
 			;;
 		-h|--help|help)
-			echo "用法: k [info|update|dd|tune|hostname|beautify|sshkey|self-update]"
+			echo "用法: k [info|update|dd|tune|hostname|beautify|sshkey|proxy|self-update]"
 			echo "不带参数运行则进入交互式主菜单。"
 			;;
 		*)
 			echo "未知参数: $1"
-			echo "用法: k [info|update|dd|tune|hostname|beautify|sshkey|self-update]"
+			echo "用法: k [info|update|dd|tune|hostname|beautify|sshkey|proxy|self-update]"
 			exit 1
 			;;
 	esac

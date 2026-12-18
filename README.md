@@ -34,6 +34,7 @@ curl -fsSL https://raw.githubusercontent.com/oxshan/scripts/master/shanvps.sh -o
 | **5** | **修改主机名** | 兼容 systemd 与 Alpine，带主机名格式校验，同步更新 `/etc/hostname` 与 `/etc/hosts` |
 | **6** | **命令行美化** | 6 套彩色 `PS1` 提示符配色 + 恢复默认 + **类 Warp 智能补全与高亮（`ble.sh` + `bash-completion` + `fzf`）** + 一键卸载还原 |
 | **7** | **用户密钥登录模式** | 生成 ed25519 密钥对、手动/GitHub/URL 导入公钥（严格公钥校验防误锁）、编辑/查看密钥，自动关闭密码登录并在重启前执行 `sshd -t` 校验 |
+| **8** | **节点代理部署** | 一键部署 **VLESS-TCP-Reality-Vision**（官方 Xray-core，自动生成 x25519 与 vlessenc）+ **Hysteria2**（官方 sing-box，自签 ECDSA 证书），systemd/OpenRC 守护，支持自定义或随机端口、查看链接与 Base64 订阅、更新官方内核与一键卸载 |
 
 ### 一条龙系统调优（选项 4）包含内容
 
@@ -75,6 +76,13 @@ k sshkey                                       # SSH 密钥交互菜单
 k sshkey github <username>                     # 从 GitHub 导入公钥
 k sshkey <url>                                 # 从 URL 导入公钥
 k sshkey "<pubkey>"                            # 直接导入公钥
+k proxy                                        # 节点代理管理菜单（VLESS-Reality + Hysteria2）
+vlpt="" hypt="" k proxy install                # 无交互随机端口一键部署 VLESS-Reality + Hysteria2
+vlpt=2053 hypt=8443 reym=apple.com k proxy install  # 指定端口与 SNI 部署
+k proxy list                                   # 查看节点链接与 Base64 订阅
+k proxy restart                                # 重启节点服务
+k proxy update                                 # 更新 Xray & sing-box 官方内核
+k proxy del                                    # 卸载并清理全部节点配置
 k self-update                                  # 更新脚本到最新版本
 ```
 
@@ -86,4 +94,5 @@ k self-update                                  # 更新脚本到最新版本
 - `linuxmirrors.cn`：一条龙调优中的换源与 Docker 安装
 - `bin456789/reinstall` & `leitbogioro/Tools`：一键重装系统
 - `akinomyoga/ble.sh`：命令行美化中的 `ble.sh` 预编译包下载
+- `XTLS/Xray-core` & `SagerNet/sing-box`：节点代理部署时从 GitHub 官方 Releases 下载内核二进制
 - `github.com/<user>.keys`：仅在用户主动选择从 GitHub 导入 SSH 公钥时访问
