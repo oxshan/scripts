@@ -76,8 +76,10 @@ k sshkey                                       # SSH 密钥交互菜单
 k sshkey github <username>                     # 从 GitHub 导入公钥
 k sshkey <url>                                 # 从 URL 导入公钥
 k sshkey "<pubkey>"                            # 直接导入公钥
-k proxy                                        # 节点代理管理菜单（VLESS-Reality + Hysteria2）
-vlpt="" hypt="" k proxy install                # 无交互随机端口一键部署 VLESS-Reality + Hysteria2
+k proxy                                        # 节点代理管理菜单（支持单选 VLESS / 单选 Hy2 / 同时部署 / 卸载）
+vlpt="" hypt="" k proxy install                # 无交互同时部署 VLESS-Reality + Hysteria2（随机端口）
+vlpt="" k proxy install                        # 仅部署 VLESS-Reality（等同 k proxy install vless）
+hypt="" k proxy install                        # 仅部署 Hysteria2（等同 k proxy install hy2）
 vlpt=2053 hypt=8443 reym=apple.com k proxy install  # 指定端口与 SNI 部署
 k proxy list                                   # 查看节点链接与 Base64 订阅
 k proxy restart                                # 重启节点服务
