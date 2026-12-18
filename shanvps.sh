@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # shanvps - 轻量 Linux 服务器管理脚本（无遥测、无冗余依赖）
 
-sh_v="1.1.4"
+sh_v="1.1.5"
 
 # ======================== 颜色定义 ========================
 gl_hui='\e[37m'
@@ -16,7 +16,7 @@ gl_kjlan='\033[96m'
 # 国内机器可通过环境变量 GH_PROXY 指定 GitHub 反代前缀（如 "https://ghfast.top/"）
 gh_proxy="${GH_PROXY:-https://}"
 gh_https_url="https://"
-SCRIPT_URL="${gh_proxy}raw.githubusercontent.com/oxshan/scripts/master/shanvps.sh"
+SCRIPT_URL="${gh_proxy}raw.githubusercontent.com/shanyucode/scripts/master/shanvps.sh"
 SHORTCUT_BIN="/usr/local/bin/k"
 
 # ======================== 基础公共函数 ========================

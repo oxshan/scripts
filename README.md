@@ -7,19 +7,19 @@
 建议使用 `root` 用户运行，首次运行会自动安装快捷命令 `k`（`/usr/local/bin/k`），后续直接输入 `k` 即可启动：
 
 ```bash
-bash <(curl -sL https://raw.githubusercontent.com/oxshan/scripts/master/shanvps.sh)
+bash <(curl -sL https://raw.githubusercontent.com/shanyucode/scripts/master/shanvps.sh)
 ```
 
 国内服务器如需通过 GitHub 代理加速（用于一键重装与 `ble.sh` 下载），可传入 `GH_PROXY` 环境变量：
 
 ```bash
-GH_PROXY="https://ghfast.top/" bash <(curl -sL https://ghfast.top/https://raw.githubusercontent.com/oxshan/scripts/master/shanvps.sh)
+GH_PROXY="https://ghfast.top/" bash <(curl -sL https://ghfast.top/https://raw.githubusercontent.com/shanyucode/scripts/master/shanvps.sh)
 ```
 
 也可以下载到本地后直接运行：
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/oxshan/scripts/master/shanvps.sh -o shanvps.sh && chmod +x shanvps.sh
+curl -fsSL https://raw.githubusercontent.com/shanyucode/scripts/master/shanvps.sh -o shanvps.sh && chmod +x shanvps.sh
 ./shanvps.sh
 ```
 
