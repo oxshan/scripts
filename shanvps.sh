@@ -2180,7 +2180,7 @@ main_menu() {
 		echo -e "${gl_kjlan}5.  ${gl_bai}修改主机名"
 		echo -e "${gl_kjlan}6.  ${gl_bai}命令行美化"
 		echo -e "${gl_kjlan}7.  ${gl_bai}用户密钥登录模式"
-		echo -e "${gl_kjlan}8.  ${gl_bai}节点代理部署（VLESS-Reality + Hysteria2）"
+		echo -e "${gl_kjlan}8.  ${gl_bai}代理部署"
 		echo -e "${gl_kjlan}--------------------------------${gl_bai}"
 		echo -e "${gl_kjlan}00. ${gl_bai}更新脚本"
 		echo -e "${gl_kjlan}0.  ${gl_bai}退出脚本"

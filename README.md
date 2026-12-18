@@ -34,7 +34,7 @@ curl -fsSL https://raw.githubusercontent.com/oxshan/scripts/master/shanvps.sh -o
 | **5** | **修改主机名** | 兼容 systemd 与 Alpine，带主机名格式校验，同步更新 `/etc/hostname` 与 `/etc/hosts` |
 | **6** | **命令行美化** | 6 套彩色 `PS1` 提示符配色 + 恢复默认 + **类 Warp 智能补全与高亮（`ble.sh` + `bash-completion` + `fzf`）** + 一键卸载还原 |
 | **7** | **用户密钥登录模式** | 生成 ed25519 密钥对、手动/GitHub/URL 导入公钥（严格公钥校验防误锁）、编辑/查看密钥，自动关闭密码登录并在重启前执行 `sshd -t` 校验 |
-| **8** | **节点代理部署** | 一键部署 **VLESS-TCP-Reality-Vision**（官方 Xray-core，自动生成 x25519 与 vlessenc）+ **Hysteria2**（官方 sing-box，自签 ECDSA 证书），systemd/OpenRC 守护，支持自定义或随机端口、查看链接与 Base64 订阅、更新官方内核与一键卸载 |
+| **8** | **代理部署** | 一键部署 **VLESS-TCP-Reality-Vision**（官方 Xray-core，自动生成 x25519 与 vlessenc）+ **Hysteria2**（官方 sing-box，自签 ECDSA 证书），支持单选或同时部署、systemd/OpenRC 守护、查看链接与 Base64 订阅、更新官方内核与一键卸载 |
 
 ### 一条龙系统调优（选项 4）包含内容
 
