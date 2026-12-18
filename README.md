@@ -27,10 +27,10 @@ curl -fsSL https://raw.githubusercontent.com/oxshan/scripts/master/shanvps.sh -o
 
 | 编号 | 功能 | 说明 |
 | :--- | :--- | :--- |
-| **1** | **查看系统信息** | 主机名、系统/内核/虚拟化、CPU/内存/Swap/磁盘、网卡总流量、BBR 算法、IPv4/IPv6、ISP、DNS、地理位置、时区与运行时长 |
+| **1** | **系统信息** | 主机名、系统/内核/虚拟化、CPU/内存/Swap/磁盘、网卡总流量、BBR 算法、IPv4/IPv6、ISP、DNS、地理位置、时区与运行时长 |
 | **2** | **更新系统** | 跨发行版一键更新（apt 含 dpkg 锁自动修复、dnf、yum、apk、pacman、zypper、opkg） |
-| **3** | **一键重装系统** | 支持 Debian 10–13、Ubuntu 20.04–26.04、Rocky/Alma/Oracle 9–10、Fedora 43–44、CentOS 9–10、Alpine、Arch、Kali、openEuler、openSUSE、fnOS、Windows 等 |
-| **4** | **一条龙系统调优** | 12 步一键初始化（详见下方） |
+| **3** | **一键重装** | 支持 Debian 10–13、Ubuntu 20.04–26.04、Rocky/Alma/Oracle 9–10、Fedora 43–44、CentOS 9–10、Alpine、Arch、Kali、openEuler、openSUSE、fnOS、Windows 等 |
+| **4** | **一键调优** | 12 步一键初始化（详见下方） |
 | **5** | **修改主机名** | 兼容 systemd 与 Alpine，带主机名格式校验，同步更新 `/etc/hostname` 与 `/etc/hosts` |
 | **6** | **命令行美化** | 6 套彩色 `PS1` 提示符配色 + 恢复默认 + **类 Warp 智能补全与高亮（`ble.sh` + `bash-completion` + `fzf`）** + 一键卸载还原 |
 | **7** | **密钥登录** | 生成 ed25519 密钥对、手动/GitHub/URL 导入公钥（严格公钥校验防误锁）、编辑/查看密钥，自动关闭密码登录并在重启前执行 `sshd -t` 校验 |

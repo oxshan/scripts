@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # shanvps - 轻量 Linux 服务器管理脚本（无遥测、无冗余依赖）
 
-sh_v="1.1.3"
+sh_v="1.1.4"
 
 # ======================== 颜色定义 ========================
 gl_hui='\e[37m'
@@ -2172,10 +2172,10 @@ main_menu() {
 		echo -e "${gl_kjlan}│${gl_bai}  ${gl_huang}◆${gl_bai} ${gl_kjlan}SHANVPS${gl_bai}  ·  ${gl_lv}v${sh_v}${gl_bai}             ${gl_kjlan}│${gl_bai}"
 		echo -e "${gl_kjlan}│${gl_bai}  轻量 Linux 管理脚本   快捷键: ${gl_huang}k${gl_bai}  ${gl_kjlan}│${gl_bai}"
 		echo -e "${gl_kjlan}╰───────────────────────────────────╯${gl_bai}"
-		echo -e "${gl_kjlan} 1. ${gl_bai}查看系统信息"
+		echo -e "${gl_kjlan} 1. ${gl_bai}系统信息"
 		echo -e "${gl_kjlan} 2. ${gl_bai}更新系统"
-		echo -e "${gl_kjlan} 3. ${gl_bai}一键重装系统"
-		echo -e "${gl_kjlan} 4. ${gl_bai}一条龙系统调优"
+		echo -e "${gl_kjlan} 3. ${gl_bai}一键重装"
+		echo -e "${gl_kjlan} 4. ${gl_bai}一键调优"
 		echo -e "${gl_kjlan} 5. ${gl_bai}修改主机名"
 		echo -e "${gl_kjlan} 6. ${gl_bai}命令行美化"
 		echo -e "${gl_kjlan} 7. ${gl_bai}密钥登录"
