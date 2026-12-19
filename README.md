@@ -30,26 +30,25 @@ curl -fsSL https://raw.githubusercontent.com/shanyucode/scripts/master/shanvps.s
 | **1** | **系统信息** | 主机名、系统/内核/虚拟化、CPU/内存/Swap/磁盘、网卡总流量、BBR 算法、IPv4/IPv6、ISP、DNS、地理位置、时区与运行时长 |
 | **2** | **更新系统** | 跨发行版一键更新（apt 含 dpkg 锁自动修复、dnf、yum、apk、pacman、zypper、opkg） |
 | **3** | **一键重装** | 支持 Debian 10–13、Ubuntu 20.04–26.04、Rocky/Alma/Oracle 9–10、Fedora 43–44、CentOS 9–10、Alpine、Arch、Kali、openEuler、openSUSE、fnOS、Windows 等 |
-| **4** | **一键调优** | 12 步一键初始化（详见下方） |
+| **4** | **一键调优** | 11 步一键初始化（详见下方） |
 | **5** | **修改主机名** | 兼容 systemd 与 Alpine，带主机名格式校验，同步更新 `/etc/hostname` 与 `/etc/hosts` |
 | **6** | **命令行美化** | 6 套彩色 `PS1` 提示符配色 + 恢复默认 + **类 Warp 智能补全与高亮（`ble.sh` + `bash-completion` + `fzf`）** + 一键卸载还原 |
 | **7** | **密钥登录** | 生成 ed25519 密钥对、手动/GitHub/URL 导入公钥（严格公钥校验防误锁）、编辑/查看密钥，自动关闭密码登录并在重启前执行 `sshd -t` 校验 |
-| **8** | **代理部署** | 一键部署 **VLESS-TCP-Reality-Vision**（官方 Xray-core，自动生成 x25519 与 vlessenc）+ **Hysteria2**（官方 sing-box，自签 ECDSA 证书），支持单选或同时部署、systemd/OpenRC 守护、查看链接与 Base64 订阅、更新官方内核与一键卸载 |
+| **8** | **代理部署** | 一键部署 **VLESS-TCP-Reality-Vision**（官方 Xray-core）+ **Hysteria2**（官方 sing-box），支持单选/双选、端口占用检测、终端二维码扫码导入、更新官方内核与单协议/全部卸载 |
 
-### 一条龙系统调优（选项 4）包含内容
+### 一键系统调优（选项 4）包含内容
 
 1. 优化系统更新源并更新系统到最新（Armbian 自动保留原源）
 2. 清理系统垃圾文件与过期日志
 3. 设置虚拟内存 Swap：**自动设为物理内存的一半，最小保底 1G（1024M）**
-4. 修改 SSH 端口为 `5522`（带端口占用检测、`sshd -t` 校验、Ubuntu `ssh.socket` 兼容及失败自动回滚）
+4. 配置 SSH 端口（默认 `5522`，支持自定义或输入 `0` 保持当前端口不变，带占用检测、`sshd -t` 校验、Ubuntu `ssh.socket` 兼容及失败自动回滚）
 5. 安装并启用 `fail2ban` 防御 SSH 暴力破解（自动同步当前 SSH 端口）
-6. 放行所有端口（`iptables` / `ip6tables` 并持久化）
-7. 开启 BBR + FQ 加速
-8. 设置系统时区为 `Asia/Shanghai`
-9. 自动优化 DNS（国内 `223.5.5.5` / `183.60.83.19`，海外 `1.1.1.1` / `8.8.8.8`）
-10. 设置网络为 IPv4 优先
-11. 安装基础工具（`docker`、`wget`、`sudo`、`tar`、`unzip`、`socat`、`btop`、`nano`、`vim`）
-12. 内置 Linux 内核网络参数调优（按内存与网卡速率自适应写入 `/etc/sysctl.d/99-shanvps-optimize.conf`）
+6. 放行入站端口（保留运行中 Docker 的 `FORWARD` 链并自动重载 `fail2ban`）
+7. 设置系统时区为 `Asia/Shanghai`
+8. 自动优化 DNS（兼容 `systemd-resolved` 软链接，国内 `223.5.5.5` / `183.60.83.19`，海外 `1.1.1.1` / `8.8.8.8`）
+9. 设置网络为 IPv4 优先
+10. 安装基础工具（`docker`、`wget`、`sudo`、`tar`、`unzip`、`socat`、`btop`、`nano`、`vim`）
+11. 开启 BBR + FQ 并内置 Linux 内核网络参数自适应调优（统一写入 `/etc/sysctl.d/99-shanvps-optimize.conf`）
 
 ### 命令行美化快捷键（启用选项 6 → 8 后）
 
@@ -82,10 +81,12 @@ vlpt="" k proxy install                        # 仅部署 VLESS-Reality（等�
 hypt="" k proxy install                        # 仅部署 Hysteria2（等同 k proxy install hy2）
 vlpt=2053 hypt=8443 reym=apple.com k proxy install  # 指定端口与 SNI 部署
 k proxy list                                   # 查看节点链接与 Base64 订阅
+k proxy qr                                     # 查看节点二维码（终端直接扫码导入）
 k proxy restart                                # 重启节点服务
 k proxy update                                 # 更新 Xray & sing-box 官方内核
-k proxy del                                    # 卸载并清理全部节点配置
+k proxy del [all|vless|hy2]                    # 卸载全部或单独卸载指定协议
 k self-update                                  # 更新脚本到最新版本
+k uninstall                                    # 卸载脚本快捷命令 (k)
 ```
 
 ## 外部依赖说明

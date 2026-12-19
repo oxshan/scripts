@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # shanvps - 轻量 Linux 服务器管理脚本（无遥测、无冗余依赖）
 
-sh_v="1.1.5"
+sh_v="1.2.0"
 
 # ======================== 颜色定义 ========================
 gl_hui='\e[37m'
@@ -44,6 +44,22 @@ root_use() {
 	return 0
 }
 
+pkg_is_installed() {
+	local pkg="$1"
+	case "$pkg" in
+		xz-utils|xz)      command -v xz &>/dev/null ;;
+		e2fsprogs)        command -v chattr &>/dev/null ;;
+		cron|cronie|dcron) command -v crontab &>/dev/null ;;
+		openssh-server|openssh) command -v sshd &>/dev/null ;;
+		rsyslog)          command -v rsyslogd &>/dev/null ;;
+		fail2ban)         command -v fail2ban-client &>/dev/null ;;
+		qrencode)         command -v qrencode &>/dev/null ;;
+		tzdata)           [ -d /usr/share/zoneinfo ] ;;
+		bash-completion)  [ -f /usr/share/bash-completion/bash_completion ] ;;
+		*)                command -v "$pkg" &>/dev/null ;;
+	esac
+}
+
 install() {
 	if [ $# -eq 0 ]; then
 		echo "未提供软件包参数!"
@@ -51,7 +67,7 @@ install() {
 	fi
 
 	for package in "$@"; do
-		if ! command -v "$package" &>/dev/null; then
+		if ! pkg_is_installed "$package"; then
 			echo -e "${gl_kjlan}正在安装 $package...${gl_bai}"
 			if command -v dnf &>/dev/null; then
 				dnf install -y epel-release >/dev/null 2>&1 || true
@@ -84,27 +100,42 @@ install() {
 	done
 }
 
-ip_address() {
-	get_public_ip() {
-		curl -s --max-time 3 https://ipinfo.io/ip && echo
-	}
+get_local_ip() {
+	ip route get 8.8.8.8 2>/dev/null | grep -oP 'src \K[^ ]+' || \
+	hostname -I 2>/dev/null | awk '{print $1}' || \
+	ifconfig 2>/dev/null | grep -E 'inet [0-9]' | grep -v '127.0.0.1' | awk '{print $2}' | head -n1
+}
 
-	get_local_ip() {
-		ip route get 8.8.8.8 2>/dev/null | grep -oP 'src \K[^ ]+' || \
-		hostname -I 2>/dev/null | awk '{print $1}' || \
-		ifconfig 2>/dev/null | grep -E 'inet [0-9]' | grep -v '127.0.0.1' | awk '{print $2}' | head -n1
-	}
+fetch_ip_metadata() {
+	local v4_file v6_file ipinfo
+	v4_file=$(mktemp /tmp/shanvps-ip4.XXXXXX) || return 1
+	v6_file=$(mktemp /tmp/shanvps-ip6.XXXXXX) || { rm -f "$v4_file"; return 1; }
 
-	public_ip=$(get_public_ip)
-	isp_info=$(curl -s --max-time 3 http://ipinfo.io/org)
+	curl -fsSL4 --max-time 3 https://ipinfo.io -o "$v4_file" 2>/dev/null &
+	local pid4=$!
+	curl -fsSL6 --max-time 2 https://v6.ipinfo.io/ip -o "$v6_file" 2>/dev/null &
+	local pid6=$!
+	wait "$pid4" 2>/dev/null || true
+	wait "$pid6" 2>/dev/null || true
+
+	ipinfo=$(cat "$v4_file" 2>/dev/null)
+	ipv6_address=$(tr -d '\r\n ' < "$v6_file" 2>/dev/null)
+	rm -f "$v4_file" "$v6_file"
+
+	public_ip=$(echo "$ipinfo" | awk -F'"' '/"ip"/{print $4; exit}')
+	ip_country=$(echo "$ipinfo" | awk -F'"' '/"country"/{print $4; exit}')
+	ip_city=$(echo "$ipinfo" | awk -F'"' '/"city"/{print $4; exit}')
+	isp_info=$(echo "$ipinfo" | awk -F'"' '/"org"/{print $4; exit}')
 
 	if echo "$isp_info" | grep -Eiq 'CHINANET|mobile|unicom|telecom'; then
 		ipv4_address=$(get_local_ip)
 	else
-		ipv4_address="$public_ip"
+		ipv4_address="${public_ip:-$(get_local_ip)}"
 	fi
+}
 
-	ipv6_address=$(curl -s --max-time 2 https://v6.ipinfo.io/ip && echo)
+ip_address() {
+	fetch_ip_metadata
 }
 
 output_status() {
@@ -179,23 +210,40 @@ linux_info() {
 	clear
 	echo -e "${gl_kjlan}正在查询系统信息……${gl_bai}"
 
-	ip_address
+	# 并发采样 CPU 占用与网络元数据，整体耗时缩短至 ~1 秒
+	local cpu_tmp
+	cpu_tmp=$(mktemp /tmp/shanvps-cpu.XXXXXX) || return 1
+	awk '{u=$2+$4; t=$2+$4+$5; if (NR==1){u1=u; t1=t;} else { dt=t-t1; if (dt > 0) printf "%.0f\n", (($2+$4-u1) * 100 / dt); else print 0 }}' \
+		<(grep 'cpu ' /proc/stat) <(sleep 1; grep 'cpu ' /proc/stat) > "$cpu_tmp" 2>/dev/null &
+	local cpu_pid=$!
 
+	fetch_ip_metadata
+
+	wait "$cpu_pid" 2>/dev/null || true
 	local cpu_info cpu_usage_percent cpu_cores cpu_freq mem_info disk_info
-	cpu_info=$(lscpu 2>/dev/null | awk -F': +' '/Model name:/ {print $2; exit}')
-	cpu_usage_percent=$(awk '{u=$2+$4; t=$2+$4+$5; if (NR==1){u1=u; t1=t;} else { dt=t-t1; if (dt > 0) printf "%.0f\n", (($2+$4-u1) * 100 / dt); else print 0 }}' \
-		<(grep 'cpu ' /proc/stat) <(sleep 1; grep 'cpu ' /proc/stat))
-	cpu_cores=$(nproc)
+	cpu_usage_percent=$(cat "$cpu_tmp" 2>/dev/null)
+	rm -f "$cpu_tmp"
+	[ -z "$cpu_usage_percent" ] && cpu_usage_percent="0"
+
+	cpu_info=$(LC_ALL=C lscpu 2>/dev/null | awk -F': +' '/^Model name:/ {print $2; exit}')
+	[ -z "$cpu_info" ] && cpu_info=$(awk -F': +' '/^(model name|Hardware|Model|Processor)/ {print $2; exit}' /proc/cpuinfo 2>/dev/null)
+	[ -z "$cpu_info" ] && cpu_info=$(uname -m)
+
+	cpu_cores=$(nproc 2>/dev/null || grep -c '^processor' /proc/cpuinfo 2>/dev/null || echo 1)
 	cpu_freq=$(grep "MHz" /proc/cpuinfo 2>/dev/null | head -n 1 | awk '{printf "%.1f GHz", $4/1000}')
+	if [ -z "$cpu_freq" ] && [ -r /sys/devices/system/cpu/cpu0/cpufreq/cpuinfo_max_freq ]; then
+		cpu_freq=$(awk '{printf "%.1f GHz", $1/1000000}' /sys/devices/system/cpu/cpu0/cpufreq/cpuinfo_max_freq 2>/dev/null)
+	fi
+	if [ -z "$cpu_freq" ]; then
+		cpu_freq=$(LC_ALL=C lscpu 2>/dev/null | awk -F': +' '/^CPU max MHz:/ {printf "%.1f GHz", $2/1000; exit}')
+	fi
+	[ -z "$cpu_freq" ] && cpu_freq="N/A"
+
 	mem_info=$(free -b 2>/dev/null | awk 'NR==2{if($2>0) printf "%.2f/%.2fM (%.2f%%)", $3/1024/1024, $2/1024/1024, $3*100/$2; else print "N/A"}')
 	[ -z "$mem_info" ] && mem_info=$(free -m 2>/dev/null | awk 'NR==2{if($2>0) printf "%d/%dM (%.2f%%)", $3, $2, $3*100/$2; else print "N/A"}')
 	disk_info=$(df -h | awk '$NF=="/"{printf "%s/%s (%s)", $3, $2, $5}')
 
-	local ipinfo country city isp_org
-	ipinfo=$(curl -s --max-time 3 ipinfo.io)
-	country=$(echo "$ipinfo" | grep '"country"' | awk -F': ' '{print $2}' | tr -d '",')
-	city=$(echo "$ipinfo" | grep '"city"' | awk -F': ' '{print $2}' | tr -d '",')
-	isp_org=$(echo "$ipinfo" | grep '"org"' | awk -F': ' '{print $2}' | tr -d '",')
+	local country="$ip_country" city="$ip_city" isp_org="$isp_info"
 
 	local load dns_addresses cpu_arch hostname kernel_version virt_type
 	load=$(uptime | awk '{print $(NF-2), $(NF-1), $NF}')
@@ -636,17 +684,32 @@ open_port() {
 
 iptables_open_all() {
 	install iptables || return 1
+	local docker_was_active=0
+	if command -v docker >/dev/null 2>&1 && command -v systemctl >/dev/null 2>&1; then
+		systemctl is-active --quiet docker 2>/dev/null && docker_was_active=1
+	fi
+
 	iptables -P INPUT ACCEPT || return 1
 	iptables -P FORWARD ACCEPT || return 1
 	iptables -P OUTPUT ACCEPT || return 1
-	iptables -F || return 1
+	iptables -F INPUT || return 1
+	iptables -F OUTPUT || return 1
+	[ "$docker_was_active" -eq 0 ] && iptables -F FORWARD || true
 
 	if ip6tables_available; then
 		ip6tables -P INPUT ACCEPT || return 1
 		ip6tables -P FORWARD ACCEPT || return 1
 		ip6tables -P OUTPUT ACCEPT || return 1
-		ip6tables -F || return 1
+		ip6tables -F INPUT || return 1
+		ip6tables -F OUTPUT || return 1
+		[ "$docker_was_active" -eq 0 ] && ip6tables -F FORWARD || true
 	fi
+
+	# 若 fail2ban 正在运行，重载以恢复其防护链
+	if command -v fail2ban-client >/dev/null 2>&1 && fail2ban-client ping >/dev/null 2>&1; then
+		fail2ban-client reload >/dev/null 2>&1 || true
+	fi
+
 	save_iptables_rules || true
 }
 
@@ -757,23 +820,28 @@ EOF
 }
 
 bbr_on() {
-	local conf="/etc/sysctl.d/99-bbr.conf"
+	local conf="/etc/sysctl.d/99-shanvps-optimize.conf"
 	mkdir -p /etc/sysctl.d
-	cat > "$conf" <<'EOF'
-net.core.default_qdisc=fq
-net.ipv4.tcp_congestion_control=bbr
+	rm -f /etc/sysctl.d/99-bbr.conf 2>/dev/null || true
+	modprobe tcp_bbr 2>/dev/null || true
+	if [ ! -f "$conf" ]; then
+		cat > "$conf" <<'EOF'
+net.core.default_qdisc = fq
+net.ipv4.tcp_congestion_control = bbr
 EOF
+	fi
 	sed -i '/net.ipv4.tcp_congestion_control/d' /etc/sysctl.conf 2>/dev/null || true
 	sed -i '/net.core.default_qdisc/d' /etc/sysctl.conf 2>/dev/null || true
-	sysctl -p "$conf" >/dev/null 2>&1 || sysctl --system >/dev/null 2>&1
+	sysctl -p "$conf" >/dev/null 2>&1 || sysctl --system >/dev/null 2>&1 || true
 }
 
 auto_optimize_dns() {
 	if ! command -v chattr >/dev/null 2>&1; then
 		install e2fsprogs || true
 	fi
-	local country dns1_ipv4 dns2_ipv4 dns1_ipv6 dns2_ipv6
-	country=$(curl -s --max-time 5 https://ipinfo.io/country 2>/dev/null | tr -d '\r\n' || true)
+	ip_address
+	local country="${ip_country:-}" dns1_ipv4 dns2_ipv4 dns1_ipv6 dns2_ipv6
+	[ -z "$country" ] && country=$(curl -fsSL --max-time 5 https://ipinfo.io/country 2>/dev/null | tr -d '\r\n' || true)
 	if [ "$country" = "CN" ]; then
 		dns1_ipv4="223.5.5.5"
 		dns2_ipv4="183.60.83.19"
@@ -786,8 +854,11 @@ auto_optimize_dns() {
 		dns2_ipv6="2001:4860:4860::8888"
 	fi
 
-	ip_address
 	chattr -i /etc/resolv.conf 2>/dev/null || true
+	# 若 /etc/resolv.conf 是指向 systemd-resolved 等服务的软链接，先移除软链接再创建独立文件
+	if [ -L /etc/resolv.conf ]; then
+		rm -f /etc/resolv.conf
+	fi
 	: > /etc/resolv.conf
 	if [ -n "$ipv4_address" ]; then
 		echo "nameserver $dns1_ipv4" >> /etc/resolv.conf
@@ -958,6 +1029,7 @@ fs.file-max = 1048576
 fs.nr_open = 1048576
 EOF
 
+	rm -f /etc/sysctl.d/99-bbr.conf 2>/dev/null || true
 	sysctl -p "$conf" >/dev/null 2>&1 || sysctl --system >/dev/null 2>&1 || true
 	echo -e "内核参数优化已写入 ${gl_huang}${conf}${gl_bai}（内存 ${mem_mb}MB，算法 ${target_cc}/${qdisc}）"
 }
@@ -966,64 +1038,82 @@ run_tuning_step() {
 	local idx="$1" label="$2"
 	shift 2
 	echo "------------------------------------------------"
-	echo -e "${gl_kjlan}[${idx}/12] ${label}...${gl_bai}"
+	echo -e "${gl_kjlan}[${idx}/11] ${label}...${gl_bai}"
 	if "$@"; then
-		echo -e "[${gl_lv}OK${gl_bai}] ${idx}/12. ${label}"
+		echo -e "[${gl_lv}OK${gl_bai}] ${idx}/11. ${label}"
 		return 0
 	else
-		echo -e "[${gl_hong}FAIL${gl_bai}] ${idx}/12. ${label}，一条龙调优已停止"
+		echo -e "[${gl_hong}FAIL${gl_bai}] ${idx}/11. ${label}，一键调优已停止"
 		return 1
 	fi
 }
 
 one_click_tuning() {
 	root_use || return 1
-	local target_swap_mb
+	local target_swap_mb cur_ssh_port target_ssh_port
 	target_swap_mb=$(calc_swap_mb)
+	cur_ssh_port=$(sshd -T 2>/dev/null | awk '/^port /{print $2; exit}')
+	[[ "$cur_ssh_port" =~ ^[0-9]+$ ]] || cur_ssh_port=22
+
 	clear
-	echo "一条龙系统调优"
+	echo "一键系统调优"
 	echo "------------------------------------------------"
 	echo "将对以下内容进行操作与优化："
 	echo "1. 优化系统更新源，更新系统到最新"
 	echo "2. 清理系统垃圾文件"
 	echo -e "3. 设置虚拟内存为 ${gl_huang}${target_swap_mb}M${gl_bai}（物理内存一半，最小 1G）"
-	echo -e "4. 设置 SSH 端口号为 ${gl_huang}5522${gl_bai}"
+	echo -e "4. 配置 SSH 端口（当前: ${gl_huang}${cur_ssh_port}${gl_bai}，可自定义或保持不变）"
 	echo -e "5. 启动 fail2ban 防御 SSH 暴力破解"
-	echo -e "6. 开放所有端口"
-	echo -e "7. 开启 ${gl_huang}BBR${gl_bai} 加速"
-	echo -e "8. 设置时区到 ${gl_huang}Asia/Shanghai${gl_bai}"
-	echo -e "9. 自动优化 DNS 地址（${gl_huang}海外: 1.1.1.1/8.8.8.8  国内: 223.5.5.5${gl_bai}）"
-	echo -e "10. 设置网络为 ${gl_huang}IPv4 优先${gl_bai}"
-	echo -e "11. 安装基础工具（${gl_huang}docker wget sudo tar unzip socat btop nano vim${gl_bai}）"
-	echo -e "12. Linux 系统内核参数优化（${gl_huang}自动根据网络环境调优${gl_bai}）"
+	echo -e "6. 开放入站端口（保留已有 Docker 转发链）"
+	echo -e "7. 设置时区到 ${gl_huang}Asia/Shanghai${gl_bai}"
+	echo -e "8. 自动优化 DNS 地址（${gl_huang}海外: 1.1.1.1/8.8.8.8  国内: 223.5.5.5${gl_bai}）"
+	echo -e "9. 设置网络为 ${gl_huang}IPv4 优先${gl_bai}"
+	echo -e "10. 安装基础工具（${gl_huang}docker wget sudo tar unzip socat btop nano vim${gl_bai}）"
+	echo -e "11. 开启 ${gl_huang}BBR${gl_bai} 与 Linux 内核网络参数自适应调优"
 	echo "------------------------------------------------"
-	read -e -p "确定一键调优吗？(Y/N): " choice
+	read -e -p "确定开始一键调优吗？(Y/N): " choice
 
 	case "$choice" in
 		[Yy])
+			read -e -p "请输入要设置的 SSH 端口（回车默认 5522，输入 0 保持当前端口 ${cur_ssh_port}）: " target_ssh_port
+			if [ -z "$target_ssh_port" ]; then
+				target_ssh_port=5522
+			elif [ "$target_ssh_port" = "0" ]; then
+				target_ssh_port="$cur_ssh_port"
+			elif ! [[ "$target_ssh_port" =~ ^[0-9]{1,5}$ ]] || [ "$target_ssh_port" -lt 1 ] || [ "$target_ssh_port" -gt 65535 ]; then
+				echo -e "${gl_hong}错误: SSH 端口无效${gl_bai}"
+				return 1
+			fi
+
 			clear
 			echo "------------------------------------------------"
-			echo -e "${gl_kjlan}[1/12] 优化软件源并更新系统...${gl_bai}"
+			echo -e "${gl_kjlan}[1/11] 优化软件源并更新系统...${gl_bai}"
 			tuning_switch_mirror || echo -e "${gl_huang}提示: 换源未完成，继续执行系统更新${gl_bai}"
 			if tuning_run_noproxy linux_update; then
-				echo -e "[${gl_lv}OK${gl_bai}] 1/12. 优化软件源并更新系统"
+				echo -e "[${gl_lv}OK${gl_bai}] 1/11. 优化软件源并更新系统"
 			else
-				echo -e "[${gl_hong}FAIL${gl_bai}] 1/12. 更新系统失败，一条龙调优已停止"
+				echo -e "[${gl_hong}FAIL${gl_bai}] 1/11. 更新系统失败，一键调优已停止"
 				return 1
 			fi
 
 			run_tuning_step 2 "清理系统垃圾文件" linux_clean || return 1
 			run_tuning_step 3 "设置虚拟内存 ${target_swap_mb}M（内存一半，最小 1G）" add_swap "$target_swap_mb" || return 1
-			run_tuning_step 4 "设置 SSH 端口号为 5522" new_ssh_port 5522 || return 1
+
+			if [ "$target_ssh_port" = "$cur_ssh_port" ]; then
+				echo "------------------------------------------------"
+				echo -e "[${gl_lv}OK${gl_bai}] 4/11. 保持当前 SSH 端口 ${cur_ssh_port}"
+			else
+				run_tuning_step 4 "设置 SSH 端口号为 ${target_ssh_port}" new_ssh_port "$target_ssh_port" || return 1
+			fi
+
 			run_tuning_step 5 "启动 fail2ban 防御 SSH 暴力破解" f2b_install_sshd || return 1
-			run_tuning_step 6 "开放所有端口" iptables_open_all || return 1
-			run_tuning_step 7 "开启 BBR 加速" bbr_on || return 1
-			run_tuning_step 8 "设置时区到 Asia/Shanghai" set_timedate Asia/Shanghai || return 1
-			run_tuning_step 9 "自动优化 DNS 地址" auto_optimize_dns || return 1
-			run_tuning_step 10 "设置网络为 IPv4 优先" prefer_ipv4 || return 1
+			run_tuning_step 6 "开放入站端口" iptables_open_all || return 1
+			run_tuning_step 7 "设置时区到 Asia/Shanghai" set_timedate Asia/Shanghai || return 1
+			run_tuning_step 8 "自动优化 DNS 地址" auto_optimize_dns || return 1
+			run_tuning_step 9 "设置网络为 IPv4 优先" prefer_ipv4 || return 1
 
 			echo "------------------------------------------------"
-			echo -e "${gl_kjlan}[11/12] 安装基础工具...${gl_bai}"
+			echo -e "${gl_kjlan}[10/11] 安装基础工具...${gl_bai}"
 			local tool missing_tools=()
 			install_docker || true
 			for tool in wget sudo tar unzip socat btop nano vim; do
@@ -1033,14 +1123,14 @@ one_click_tuning() {
 				command -v "$tool" >/dev/null 2>&1 || missing_tools+=("$tool")
 			done
 			if [ "${#missing_tools[@]}" -gt 0 ]; then
-				echo -e "[${gl_huang}WARN${gl_bai}] 11/12. 以下工具未安装成功: ${missing_tools[*]}，继续调优"
+				echo -e "[${gl_huang}WARN${gl_bai}] 10/11. 以下工具未安装成功: ${missing_tools[*]}，继续调优"
 			else
-				echo -e "[${gl_lv}OK${gl_bai}] 11/12. 安装基础工具"
+				echo -e "[${gl_lv}OK${gl_bai}] 10/11. 安装基础工具"
 			fi
 
-			run_tuning_step 12 "Linux 系统内核参数优化" tuning_kernel_auto || return 1
+			run_tuning_step 11 "开启 BBR 与内核网络参数优化" tuning_kernel_auto || return 1
 			echo "------------------------------------------------"
-			echo -e "${gl_lv}一条龙系统调优已完成！${gl_bai}"
+			echo -e "${gl_lv}一键系统调优已完成！${gl_bai}"
 			;;
 		[Nn])
 			echo "已取消"
@@ -1740,7 +1830,40 @@ proxy_service_running() {
 	fi
 }
 
+proxy_port_in_use() {
+	local port="$1" proto="${2:-tcp}" ignore_proc="${3:-}" out
+	command -v ss >/dev/null 2>&1 || return 1
+	if [ "$proto" = "udp" ]; then
+		out=$(ss -H -lunp "sport = :$port" 2>/dev/null)
+	else
+		out=$(ss -H -ltnp "sport = :$port" 2>/dev/null)
+	fi
+	[ -z "$out" ] && return 1
+	if [ -n "$ignore_proc" ] && echo "$out" | grep -Eq "\"(${ignore_proc})\""; then
+		return 1
+	fi
+	return 0
+}
+
+proxy_pick_free_port() {
+	local proto="${1:-tcp}" exclude="${2:-}" p tries=0
+	while [ "$tries" -lt 50 ]; do
+		p=$(shuf -i 10000-65535 -n 1)
+		if [ -n "$exclude" ] && [ "$p" = "$exclude" ]; then
+			tries=$((tries + 1))
+			continue
+		fi
+		if ! proxy_port_in_use "$p" "$proto"; then
+			echo "$p"
+			return 0
+		fi
+		tries=$((tries + 1))
+	done
+	shuf -i 10000-65535 -n 1
+}
+
 proxy_show_nodes() {
+	local show_qr="${1:-0}"
 	local has_vl=0 has_hy2=0
 	[ -f "${PROXY_DIR}/xr.json" ] && [ -f "${PROXY_DIR}/port_vl" ] && has_vl=1
 	[ -f "${PROXY_DIR}/sb.json" ] && [ -f "${PROXY_DIR}/port_hy2" ] && has_hy2=1
@@ -1750,12 +1873,20 @@ proxy_show_nodes() {
 		return 1
 	fi
 
+	if [ "$show_qr" = "1" ] && ! command -v qrencode >/dev/null 2>&1; then
+		if command -v apk >/dev/null 2>&1; then
+			install libqrencode-tools 2>/dev/null || install qrencode 2>/dev/null || true
+		else
+			install qrencode 2>/dev/null || true
+		fi
+	fi
+
 	local uuid host_tag server_ip v4 v6
 	uuid=$(cat "${PROXY_DIR}/uuid")
 	host_tag=$(uname -n)
 
-	v4=$(curl -s4 --max-time 3 https://ipinfo.io/ip 2>/dev/null | tr -d '\r\n')
-	v6=$(curl -s6 --max-time 3 https://v6.ipinfo.io/ip 2>/dev/null | tr -d '\r\n')
+	v4=$(curl -fsSL4 --max-time 3 https://ipinfo.io/ip 2>/dev/null | tr -d '\r\n')
+	v6=$(curl -fsSL6 --max-time 3 https://v6.ipinfo.io/ip 2>/dev/null | tr -d '\r\n')
 	if [ -n "$v4" ]; then
 		server_ip="$v4"
 	elif [ -n "$v6" ]; then
@@ -1778,6 +1909,9 @@ proxy_show_nodes() {
 		echo "$vl_link" >> "${PROXY_DIR}/nodes.txt"
 		echo -e "${gl_kjlan}【VLESS-TCP-Reality-Vision】${gl_bai} 端口: ${gl_huang}${port_vl}${gl_bai} | SNI: ${gl_huang}${sni_vl}${gl_bai}"
 		echo "$vl_link"
+		if [ "$show_qr" = "1" ] && command -v qrencode >/dev/null 2>&1; then
+			qrencode -t ANSIUTF8 "$vl_link"
+		fi
 		echo
 	fi
 
@@ -1788,6 +1922,9 @@ proxy_show_nodes() {
 		echo "$hy2_link" >> "${PROXY_DIR}/nodes.txt"
 		echo -e "${gl_kjlan}【Hysteria2】${gl_bai} 端口: ${gl_huang}${port_hy2}${gl_bai} | SNI: ${gl_huang}www.bing.com${gl_bai}"
 		echo "$hy2_link"
+		if [ "$show_qr" = "1" ] && command -v qrencode >/dev/null 2>&1; then
+			qrencode -t ANSIUTF8 "$hy2_link"
+		fi
 		echo
 	fi
 
@@ -1837,8 +1974,14 @@ proxy_install() {
 				echo -e "${gl_hong}错误: VLESS 端口无效${gl_bai}"; return 1
 			}
 			port_vl=$((10#$in_vlpt))
+			if proxy_port_in_use "$port_vl" tcp "xray"; then
+				echo -e "${gl_hong}错误: TCP 端口 ${port_vl} 已被其他进程占用${gl_bai}"
+				return 1
+			fi
 		else
-			port_vl=$(shuf -i 10000-65535 -n 1)
+			local ex_hy2=""
+			[ -f "${PROXY_DIR}/port_hy2" ] && ex_hy2=$(cat "${PROXY_DIR}/port_hy2" 2>/dev/null)
+			port_vl=$(proxy_pick_free_port tcp "$ex_hy2")
 		fi
 		sni_vl="${in_sni:-apple.com}"
 	fi
@@ -1849,11 +1992,18 @@ proxy_install() {
 				echo -e "${gl_hong}错误: Hysteria2 端口无效${gl_bai}"; return 1
 			}
 			port_hy2=$((10#$in_hypt))
+			if [ -n "$port_vl" ] && [ "$port_hy2" = "$port_vl" ]; then
+				echo -e "${gl_hong}错误: Hysteria2 端口不能与 VLESS 端口相同${gl_bai}"
+				return 1
+			fi
+			if proxy_port_in_use "$port_hy2" udp "sing-box"; then
+				echo -e "${gl_hong}错误: UDP 端口 ${port_hy2} 已被其他进程占用${gl_bai}"
+				return 1
+			fi
 		else
-			port_hy2=$(shuf -i 10000-65535 -n 1)
-			while [ -n "$port_vl" ] && [ "$port_hy2" = "$port_vl" ]; do
-				port_hy2=$(shuf -i 10000-65535 -n 1)
-			done
+			local ex_vl="$port_vl"
+			[ -z "$ex_vl" ] && [ -f "${PROXY_DIR}/port_vl" ] && ex_vl=$(cat "${PROXY_DIR}/port_vl" 2>/dev/null)
+			port_hy2=$(proxy_pick_free_port udp "$ex_vl")
 		fi
 	fi
 
@@ -2055,22 +2205,57 @@ proxy_update_cores() {
 
 proxy_uninstall() {
 	root_use || return 1
-	if command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
-		systemctl disable --now shanvps-xray.service shanvps-singbox.service >/dev/null 2>&1 || true
-		rm -f /etc/systemd/system/shanvps-xray.service /etc/systemd/system/shanvps-singbox.service
-		systemctl daemon-reload >/dev/null 2>&1 || true
-	elif command -v rc-service >/dev/null 2>&1; then
-		rc-service shanvps-xray stop >/dev/null 2>&1 || true
-		rc-service shanvps-singbox stop >/dev/null 2>&1 || true
-		rc-update del shanvps-xray default >/dev/null 2>&1 || true
-		rc-update del shanvps-singbox default >/dev/null 2>&1 || true
-		rm -f /etc/init.d/shanvps-xray /etc/init.d/shanvps-singbox
-	else
-		pkill -f "${PROXY_DIR}/xray run" >/dev/null 2>&1 || true
-		pkill -f "${PROXY_DIR}/sing-box run" >/dev/null 2>&1 || true
+	local target="${1:-all}"
+	local del_vl=0 del_hy2=0
+	case "$target" in
+		all)   del_vl=1; del_hy2=1 ;;
+		vless) del_vl=1 ;;
+		hy2)   del_hy2=1 ;;
+		*)     echo -e "${gl_hong}未知卸载目标: ${target}${gl_bai}"; return 1 ;;
+	esac
+
+	if [ "$del_vl" -eq 1 ]; then
+		if command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
+			systemctl disable --now shanvps-xray.service >/dev/null 2>&1 || true
+			rm -f /etc/systemd/system/shanvps-xray.service
+			systemctl daemon-reload >/dev/null 2>&1 || true
+		elif command -v rc-service >/dev/null 2>&1; then
+			rc-service shanvps-xray stop >/dev/null 2>&1 || true
+			rc-update del shanvps-xray default >/dev/null 2>&1 || true
+			rm -f /etc/init.d/shanvps-xray
+		else
+			pkill -f "${PROXY_DIR}/xray run" >/dev/null 2>&1 || true
+		fi
+		rm -f "${PROXY_DIR}/xray" "${PROXY_DIR}/xr.json" "${PROXY_DIR}/port_vl" "${PROXY_DIR}/sni_vl" \
+			"${PROXY_DIR}/private_key" "${PROXY_DIR}/public_key" "${PROXY_DIR}/short_id" \
+			"${PROXY_DIR}/dekey" "${PROXY_DIR}/enkey"
 	fi
-	rm -rf -- "$PROXY_DIR"
-	echo -e "${gl_lv}已彻底卸载 VLESS-Reality 与 Hysteria2 节点及相关文件。${gl_bai}"
+
+	if [ "$del_hy2" -eq 1 ]; then
+		if command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
+			systemctl disable --now shanvps-singbox.service >/dev/null 2>&1 || true
+			rm -f /etc/systemd/system/shanvps-singbox.service
+			systemctl daemon-reload >/dev/null 2>&1 || true
+		elif command -v rc-service >/dev/null 2>&1; then
+			rc-service shanvps-singbox stop >/dev/null 2>&1 || true
+			rc-update del shanvps-singbox default >/dev/null 2>&1 || true
+			rm -f /etc/init.d/shanvps-singbox
+		else
+			pkill -f "${PROXY_DIR}/sing-box run" >/dev/null 2>&1 || true
+		fi
+		rm -f "${PROXY_DIR}/sing-box" "${PROXY_DIR}/sb.json" "${PROXY_DIR}/port_hy2" \
+			"${PROXY_DIR}/cert.crt" "${PROXY_DIR}/private.key"
+	fi
+
+	if [ "$target" = "all" ] || { [ ! -f "${PROXY_DIR}/xr.json" ] && [ ! -f "${PROXY_DIR}/sb.json" ]; }; then
+		rm -rf -- "$PROXY_DIR"
+	fi
+
+	case "$target" in
+		all)   echo -e "${gl_lv}已彻底卸载全部代理节点及相关文件。${gl_bai}" ;;
+		vless) echo -e "${gl_lv}已卸载 VLESS-Reality 节点。${gl_bai}" ;;
+		hy2)   echo -e "${gl_lv}已卸载 Hysteria2 节点。${gl_bai}" ;;
+	esac
 }
 
 proxy_panel() {
@@ -2081,7 +2266,7 @@ proxy_panel() {
 		proxy_service_running shanvps-xray.service "${PROXY_DIR}/xray run" && xr_st="${gl_lv}运行中${gl_bai}"
 		proxy_service_running shanvps-singbox.service "${PROXY_DIR}/sing-box run" && sb_st="${gl_lv}运行中${gl_bai}"
 
-		echo -e "节点代理管理（VLESS-Reality / Hysteria2）"
+		echo -e "代理部署管理（VLESS-Reality / Hysteria2）"
 		echo -e "状态: VLESS(Xray) [${xr_st}]  |  Hysteria2(sing-box) [${sb_st}]"
 		echo "------------------------------------------------"
 		echo "1. 同时部署 VLESS-Reality + Hysteria2"
@@ -2089,22 +2274,29 @@ proxy_panel() {
 		echo "3. 仅部署 Hysteria2"
 		echo "------------------------"
 		echo "4. 查看节点链接与 Base64 订阅"
-		echo "5. 重启节点服务"
-		echo "6. 更新官方内核（Xray / sing-box）"
-		echo "7. 一键卸载并清理全部节点配置"
+		echo "5. 查看节点二维码（终端扫码导入）"
+		echo "6. 重启节点服务"
+		echo "7. 更新官方内核（Xray / sing-box）"
+		echo "------------------------"
+		echo "8. 仅卸载 VLESS-Reality"
+		echo "9. 仅卸载 Hysteria2"
+		echo "10. 一键卸载全部代理节点"
 		echo "------------------------"
 		echo "0. 返回主菜单"
 		echo "------------------------"
 		read -e -p "请输入你的选择: " p_choice
 		case "$p_choice" in
-			1) proxy_install both; break_end $? ;;
-			2) proxy_install vless; break_end $? ;;
-			3) proxy_install hy2; break_end $? ;;
-			4) proxy_show_nodes; break_end $? ;;
-			5) proxy_restart; break_end $? ;;
-			6) proxy_update_cores; break_end $? ;;
-			7) proxy_uninstall; break_end $? ;;
-			*) break ;;
+			1)  proxy_install both; break_end $? ;;
+			2)  proxy_install vless; break_end $? ;;
+			3)  proxy_install hy2; break_end $? ;;
+			4)  proxy_show_nodes 0; break_end $? ;;
+			5)  proxy_show_nodes 1; break_end $? ;;
+			6)  proxy_restart; break_end $? ;;
+			7)  proxy_update_cores; break_end $? ;;
+			8)  proxy_uninstall vless; break_end $? ;;
+			9)  proxy_uninstall hy2; break_end $? ;;
+			10) proxy_uninstall all; break_end $? ;;
+			*)  break ;;
 		esac
 	done
 }
@@ -2164,6 +2356,26 @@ self_update() {
 	exec "$SHORTCUT_BIN"
 }
 
+self_uninstall() {
+	root_use || return 1
+	local confirm
+	read -e -p "确定卸载 shanvps 脚本快捷命令 (k) 吗？（不会删除已部署的代理或系统配置）(y/N): " confirm
+	case "$confirm" in
+		[Yy])
+			rm -f "$SHORTCUT_BIN"
+			if [ -L /usr/bin/k ] && [ "$(readlink /usr/bin/k 2>/dev/null)" = "$SHORTCUT_BIN" ]; then
+				rm -f /usr/bin/k
+			fi
+			hash -r 2>/dev/null || true
+			echo -e "${gl_lv}已卸载 shanvps 快捷命令 (k)。${gl_bai}"
+			exit 0
+			;;
+		*)
+			echo "已取消卸载"
+			;;
+	esac
+}
+
 # ======================== 主菜单 ========================
 main_menu() {
 	while true; do
@@ -2181,7 +2393,7 @@ main_menu() {
 		echo -e "${gl_kjlan} 7. ${gl_bai}密钥登录"
 		echo -e "${gl_kjlan} 8. ${gl_bai}代理部署"
 		echo -e "${gl_kjlan}─────────────────────────────────────${gl_bai}"
-		echo -e "${gl_kjlan}00. ${gl_bai}更新脚本"
+		echo -e "${gl_kjlan}00. ${gl_bai}更新脚本        ${gl_kjlan}99. ${gl_bai}卸载脚本"
 		echo -e "${gl_kjlan} 0. ${gl_bai}退出脚本"
 		echo -e "${gl_kjlan}─────────────────────────────────────${gl_bai}"
 		read -e -p "请输入你的选择: " choice
@@ -2196,6 +2408,7 @@ main_menu() {
 			7)  sshkey_panel || break_end $? ;;
 			8)  proxy_panel || break_end $? ;;
 			00) self_update || break_end $? ;;
+			99) self_uninstall || break_end $? ;;
 			0)  clear; exit 0 ;;
 			*)  echo "无效的输入!"; sleep 1 ;;
 		esac
@@ -2203,7 +2416,10 @@ main_menu() {
 }
 
 # ======================== 入口（支持交互或子命令） ========================
-install_shortcut >/dev/null 2>&1 || true
+case "${1:-}" in
+	uninstall|99) ;;
+	*) install_shortcut >/dev/null 2>&1 || true ;;
+esac
 
 if [ "$#" -eq 0 ]; then
 	main_menu
@@ -2238,18 +2454,29 @@ else
 							;;
 					esac
 					;;
-				list)      proxy_show_nodes ;;
+				list)      proxy_show_nodes 0 ;;
+				qr)        proxy_show_nodes 1 ;;
 				restart)   proxy_restart ;;
 				update)    proxy_update_cores ;;
-				del)       proxy_uninstall ;;
+				del)
+					shift
+					case "${1:-all}" in
+						all|vless|hy2) proxy_uninstall "${1:-all}" ;;
+						*)
+							echo "用法: k proxy del [all|vless|hy2]"
+							exit 1
+							;;
+					esac
+					;;
 				*)
-					echo "用法: k proxy [install [both|vless|hy2]|list|restart|update|del]"
+					echo "用法: k proxy [install [both|vless|hy2]|list|qr|restart|update|del [all|vless|hy2]]"
 					echo "支持环境变量: vlpt=<端口> hypt=<端口> reym=<SNI域名> k proxy install"
 					exit 1
 					;;
 			esac
 			;;
 		self-update|00) self_update ;;
+		uninstall|99)   self_uninstall ;;
 		sshkey|7)
 			shift
 			case "${1:-}" in
@@ -2264,12 +2491,12 @@ else
 			esac
 			;;
 		-h|--help|help)
-			echo "用法: k [info|update|dd|tune|hostname|beautify|sshkey|proxy|self-update]"
+			echo "用法: k [info|update|dd|tune|hostname|beautify|sshkey|proxy|self-update|uninstall]"
 			echo "不带参数运行则进入交互式主菜单。"
 			;;
 		*)
 			echo "未知参数: $1"
-			echo "用法: k [info|update|dd|tune|hostname|beautify|sshkey|proxy|self-update]"
+			echo "用法: k [info|update|dd|tune|hostname|beautify|sshkey|proxy|self-update|uninstall]"
 			exit 1
 			;;
 	esac
