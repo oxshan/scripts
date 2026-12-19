@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # shanvps - 轻量 Linux 服务器管理脚本（无遥测、无冗余依赖）
 
-sh_v="1.2.0"
+sh_v="1.2.1"
 
 # ======================== 颜色定义 ========================
 gl_hui='\e[37m'
@@ -53,7 +53,7 @@ pkg_is_installed() {
 		openssh-server|openssh) command -v sshd &>/dev/null ;;
 		rsyslog)          command -v rsyslogd &>/dev/null ;;
 		fail2ban)         command -v fail2ban-client &>/dev/null ;;
-		qrencode)         command -v qrencode &>/dev/null ;;
+		qrencode|libqrencode-tools) command -v qrencode &>/dev/null ;;
 		tzdata)           [ -d /usr/share/zoneinfo ] ;;
 		bash-completion)  [ -f /usr/share/bash-completion/bash_completion ] ;;
 		*)                command -v "$pkg" &>/dev/null ;;
@@ -685,8 +685,12 @@ open_port() {
 iptables_open_all() {
 	install iptables || return 1
 	local docker_was_active=0
-	if command -v docker >/dev/null 2>&1 && command -v systemctl >/dev/null 2>&1; then
-		systemctl is-active --quiet docker 2>/dev/null && docker_was_active=1
+	if command -v docker >/dev/null 2>&1; then
+		if command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
+			systemctl is-active --quiet docker 2>/dev/null && docker_was_active=1
+		else
+			pgrep -x dockerd >/dev/null 2>&1 && docker_was_active=1
+		fi
 	fi
 
 	iptables -P INPUT ACCEPT || return 1
@@ -1079,8 +1083,10 @@ one_click_tuning() {
 			if [ -z "$target_ssh_port" ]; then
 				target_ssh_port=5522
 			elif [ "$target_ssh_port" = "0" ]; then
-				target_ssh_port="$cur_ssh_port"
-			elif ! [[ "$target_ssh_port" =~ ^[0-9]{1,5}$ ]] || [ "$target_ssh_port" -lt 1 ] || [ "$target_ssh_port" -gt 65535 ]; then
+				target_ssh_port=$((10#$cur_ssh_port))
+			elif [[ "$target_ssh_port" =~ ^[0-9]{1,5}$ ]] && [ "$((10#$target_ssh_port))" -ge 1 ] && [ "$((10#$target_ssh_port))" -le 65535 ]; then
+				target_ssh_port=$((10#$target_ssh_port))
+			else
 				echo -e "${gl_hong}错误: SSH 端口无效${gl_bai}"
 				return 1
 			fi
